@@ -6,3 +6,14 @@ beautifulsoup4>=4.12.0
 olefile>=0.46
 # 집행기준 책자(PDF) 본문 추출용 — 순수 파이썬 (nts_enforcement.py, 6.16.1에서 검증)
 pypdf>=6.0
+# 하급심 보관소 2단계 — 스캔 판결문 PDF의 글자 인식(Windows 기본 OCR, 한국어). Windows 전용·선택 (court_boards.py)
+# 없으면 스캔본은 needs_ocr로 남고 나머지 수집·검색은 그대로 동작한다
+pypdfium2>=4.0; sys_platform == "win32"
+pillow>=10.0; sys_platform == "win32"
+winrt-runtime>=2.0; sys_platform == "win32"
+winrt-Windows.Media.Ocr>=2.0; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging>=2.0; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=2.0; sys_platform == "win32"
+winrt-Windows.Globalization>=2.0; sys_platform == "win32"
+winrt-Windows.Foundation>=2.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=2.0; sys_platform == "win32"

@@ -345,7 +345,31 @@ NTS/OLTA의 법원판례와 **별도 DB**라 문서번호 체계도 다르고 �
 
 ---
 
-## 5. MCP 서버 노출 도구 요약 (현재 v5.10, `server_ext.py` 기준 21개)
+## 4-2. 하급심 판결 보관소 (v5.12, `precedent_archive.py`·`court_boards.py`)
+
+2026-11-26~27 조사(Aside 브라우저 에이전트 + 직접 확인)로 고른, **로그인·결제 없이 자동 수집이 허용되는** 하급심 원천만 모은다.
+
+| 원천 | 규모(2026-11) | 본문 | 비고 |
+|---|---|---|---|
+| 법제처 판례 API `org=400202`, `datSrcNm=대법원` | 29,061 | `lawService` XML `<판례내용>` | 법원이 고른 하급심(민사·행정·형사) |
+| 〃 `datSrcNm=근로복지공단산재판례` | 25,754 | 〃 | 목록의 사건번호는 빈칸, 본문에 있음 |
+| 〃 `datSrcNm=지방세법령정보시스템` | 1,783 | 〃 | |
+| 〃 `datSrcNm=국세법령정보시스템` | 43,241 | 법제처는 "일치하는 판례가 없습니다" → 국세청 붙임 HWP 전문(`get_full_text`) | 목록에 법원명이 빈칸 — 사건번호 앞부분에서 채움 |
+| 대법원 '전국법원 주요판결' `www.scourt.go.kr/portal/dcboard/DcNewsListAction.work?gubun=44` | 23,852 게시물(2005~) | 첨부 `file.scourt.go.kr/dcboard/<파일ID>` (PDF·HWP) | EUC-KR, 목록 행 `fn_view('<seqnum>','<법원코드>')`. 서울중앙·부산 등은 글자 없는 스캔 PDF → Windows OCR(`ko`, pypdfium2로 2배 렌더) |
+
+- **속도(실측)**: 법제처 본문 1건 약 0.6초, 국세청 붙임 전문 1.5~9초, 게시판 1건(상세+첨부) 약 2초, OCR 1건 약 2초.
+- **간격**: 법제처 0.4초(`NTS_ARCHIVE_LAW_INTERVAL`), 게시판 1초(`NTS_ARCHIVE_BOARD_INTERVAL`), 국세청은 클라이언트 기본 0.5초.
+  연속 실패 15회(게시판 8회)면 10~15분 쉬고, 세 번 반복되면 그 단계를 이번 실행에서 접는다.
+- **허용 근거**: 법제처 공동활용 이용안내(영리 포함 자유 활용·출처 표시), 법원 저작권보호정책(저작권법 제24조의2 — 출처 표시 자유 이용,
+  판결은 제7조 비보호), robots.txt(`www.scourt.go.kr`는 `/portal/` 허용, `file.scourt.go.kr`는 `/dcboard/`만 허용 — 다운로드 버튼의
+  `/AttachDownload`는 쓰지 않음).
+- **모으지 않는 곳**: 엘박스(약관 제11조 자동 수집 금지), 판결서 인터넷열람(실명·결제), 종합법률정보(수집 규정 불명확, 법제처와 상당 부분 겹침),
+  AI허브(학습용·제3자 제공 금지), lbox-open(CC BY-NC).
+- **저장**: `data/archive/precedents.sqlite`(WAL, FTS5 `trigram`), 게시판 첨부 원본은 `data/archive/files/`. 커밋하지 않는다.
+
+---
+
+## 5. MCP 서버 노출 도구 요약 (현재 v5.12, `server_ext.py` 기준 22개)
 
 ### 기본 9개 (`server.py`)
 
@@ -368,12 +392,13 @@ NTS/OLTA의 법원판례와 **별도 DB**라 문서번호 체계도 다르고 �
 "재산세제과73"이 "…재산세제과732"에 걸리는 숫자 경계 문제. `nts_ruling_get_by_doc_no`도
 같은 정규화 기준으로 비교한다(v5.4 — 이전에는 원문 완전일치라 표기 변형이 부존재로 나갔음).
 
-### 확장 12개 (`server_ext.py`에서만, law.go.kr)
+### 확장 13개 (`server_ext.py`에서만, law.go.kr 12개 + 로컬 보관소 1개)
 
 | 도구 | target | 주요 파라미터 |
 |---|---|---|
 | `court_case_search` | prec | keyword, case_no(사건번호 정확 조회 `nb`, v5.11.2), court(`대법원`·`하위법원`→`org` 400201·400202, 개별 법원명→`curt` — v5.11.1까지 '하위법원'을 `curt`로 넘겨 늘 0건), date_from/to, display, page. 하급심은 일부만 수록 |
 | `court_case_detail` | prec | case_serial, max_chars |
+| `court_case_archive_search` | (로컬) precedents.sqlite | query(FTS5 trigram·bm25, 2글자는 LIKE), case_no, court, source, date_from/to, limit, offset, doc_id, max_chars, start_char (v5.12) |
 | `tax_tribunal_decision_search` | ttSpecialDecc | keyword(search_body=False 사건명·청구번호 / True 본문), doc_no, serial, date_from/to(`rslYd`), display, page, max_chars, start_char — 의결일 최신순(`sort=ddes`) (v5.10) |
 | `law_interpretation_search` | expc | keyword, display, serial |
 | `law_history_search` | law/eflaw | law_name, law_id, current_only |

@@ -2,7 +2,7 @@
 """
 server_ext.py — nts-tax-mcp 확장 진입점
 기존 server.py의 도구 9개(국세 NTS + 붙임 전문 + 집행기준 + 지방세 olta + 인용검증)를 그대로 물려받고,
-법제처 law.go.kr Open API 도구 12개를 추가한다. 커넥터 하나로 통합 운영.
+법제처 law.go.kr Open API 도구 12개와 하급심 판결 보관소 검색 1개를 추가한다. 커넥터 하나로 통합 운영.
 
 실행: PORT=8734 LAW_API_OC=<발급받은 기관코드> python server_ext.py
 (run_server.bat이 이 파일을 실행한다. server.py는 수정하지 않는다.)
@@ -233,9 +233,103 @@ def court_case_search(keyword: str = "", court: str = "", date_from: str = "",
     if not (keyword or "").strip() and not (case_no or "").strip():
         return {"status": "INVALID_INPUT", "오류": "keyword나 case_no 중 하나는 주세요"}
     out = _safe(_law.search_cases, keyword, court, date_from, date_to, display, page, case_no)
+    if isinstance(out, dict) and out.get("status") == "NOT_FOUND" and out.get("사건번호_정확조회"):
+        # 법제처에 없는 사건번호 — 로컬 보관소(법원 주요판결 게시판 판결문 포함)도 본다
+        hits = _archive_lookup(out["사건번호_정확조회"])
+        if hits:
+            out["status"] = "OK"
+            out["보관소_결과"] = hits
+            out["_guidance"] = ("법제처 판례 DB에는 없지만 하급심 판결 보관소(각급 법원 주요판결 게시판 등)에 있습니다 — "
+                                "court_case_archive_search(doc_id=…)로 전문을 읽으세요.")
     if isinstance(out, dict) and out.get("status") == "NOT_FOUND" and "_guidance" not in out:
         out["_guidance"] = ("법제처 판례 DB에는 하급심 판결이 일부만 실리므로, 0건이 그런 판결이 없다는 뜻은 아닙니다. "
-                            "검색어를 바꾸거나 court·기간 조건을 풀어 보고, 세무 사건이면 nts_ruling_search도 확인하세요.")
+                            "검색어를 바꾸거나 court·기간 조건을 풀어 보고, 세무 사건이면 nts_ruling_search도 확인하세요. "
+                            "하급심 전문검색은 court_case_archive_search(로컬 보관소)로도 할 수 있습니다.")
+    return out
+
+
+# ── 하급심 판결 보관소 (precedent_archive.py가 모은 로컬 DB) ──────────────────────────
+_ARCHIVE_SOURCES = ("법원선별", "국세청", "산재", "지방세", "법원게시판")
+
+
+def _archive_lookup(case_no: str) -> list:
+    """사건번호로 보관소를 본다. 보관소가 없거나 열 수 없으면 [] (본 응답을 깨지 않는다)."""
+    try:
+        import precedent_archive
+        return precedent_archive.search(case_no=case_no, limit=5)["results"]
+    except Exception as e:  # noqa: BLE001
+        logger.info("보관소 사건번호 조회 건너뜀: %s", e)
+        return []
+
+
+@mcp.tool()
+async def court_case_archive_search(query: str = "", case_no: str = "", court: str = "", source: str = "",
+                                    date_from: str = "", date_to: str = "", limit: int = 10, offset: int = 0,
+                                    doc_id: str = "", max_chars: int = 30000, start_char: int = 0) -> dict:
+    """하급심 판결 보관소(로컬) 전문검색·전문 읽기 — 법제처 하급심 약 10만 건 + 각급 법원 '주요판결' 게시판 판결문.
+
+    법제처·국세청 사이트를 실시간으로 부르지 않고 서버에 모아 둔 하급심 판결에서 **본문 전체를** 검색한다
+    (관련도순). 출처(source): "법원선별"(법제처에 실린 법원 선별 하급심 — 민사·행정·형사), "국세청"(세금 소송),
+    "산재"(근로복지공단 산재 소송), "지방세", "법원게시판"(각급 법원 홈페이지 주요판결 — 스캔본은 글자 인식).
+    법원이 골라 공개한 판결만 있으므로, 여기 없다고 그 판결이 없는 것은 아니다(사건별 원문은 판결서 사본제공 신청).
+    수집이 진행 중이면 응답의 '보관소'에 현재 건수가 나온다.
+
+    쓰는 법:
+        query="주식매수청구권 공정한 가액"        → 본문·사건명·요지에서 관련도순 (3글자 이상 낱말은 빠르고, 2글자는 느림)
+        case_no="2025가단112742"                  → 사건번호 정확 조회
+        doc_id="board:28841"                      → 그 판결 전문 (검색 결과의 id)
+
+    Args:
+        query: 검색어 (공백으로 나눈 낱말은 AND)
+        case_no: 사건번호
+        court: 법원명 일부 (예: "서울고등", "수원지방")
+        source: 출처 하나로 좁히기 — 법원선별·국세청·산재·지방세·법원게시판
+        date_from, date_to: 선고일(게시판은 선고일을 못 찾으면 게시일) YYYYMMDD
+        limit, offset: 결과 수(최대 50)와 건너뛸 수
+        doc_id: 전문을 읽을 문서 id — 주면 검색 대신 전문을 돌려준다
+        max_chars, start_char: 전문 길이 상한과 이어 읽기 위치
+    """
+    # DB 조회는 스레드에서 — 동기 도구는 이벤트 루프를 막아, 느린 조회 하나가 서버 전체를 멈춘다 (2026-11-29 실제로 멈춤)
+    import anyio
+    return await anyio.to_thread.run_sync(lambda: _archive_tool_sync(
+        query, case_no, court, source, date_from, date_to, limit, offset, doc_id, max_chars, start_char))
+
+
+def _archive_tool_sync(query, case_no, court, source, date_from, date_to, limit, offset, doc_id, max_chars, start_char):
+    import precedent_archive
+    try:
+        if doc_id:
+            out = precedent_archive.get_document(doc_id, max_chars, start_char)
+            out["status"] = "OK"
+            return out
+        if source and source not in _ARCHIVE_SOURCES:
+            return {"status": "INVALID_INPUT", "오류": f"source는 {', '.join(_ARCHIVE_SOURCES)} 중 하나"}
+        if not (query or "").strip() and not (case_no or "").strip():
+            return {"status": "INVALID_INPUT", "오류": "query나 case_no 중 하나는 주세요 (전문은 doc_id)"}
+        out = precedent_archive.search(query, case_no, court, source, date_from, date_to, limit, offset)
+    except FileNotFoundError:
+        return {"status": "UPSTREAM_ERROR", "오류": "판결 보관소가 아직 만들어지지 않았습니다",
+                "_guidance": "보관소 미구축 — 자료가 없다는 뜻이 아님. court_case_search·nts_ruling_search로 찾으세요."}
+    except KeyError:
+        return {"status": "NOT_FOUND", "오류": f"보관소에 doc_id '{doc_id}' 없음 — 검색 결과의 id를 그대로 넣으세요"}
+    except TimeoutError as e:
+        return {"status": "UPSTREAM_ERROR", "오류": str(e),
+                "_guidance": "보관소 검색 시간 초과 — 자료가 없다는 뜻이 아님. 낱말을 더하거나 court·source·기간으로 좁혀 다시 검색하세요."}
+    except ValueError as e:
+        return {"status": "INVALID_INPUT", "오류": str(e)}
+    except Exception as e:  # noqa: BLE001 — sqlite 잠금·손상 등
+        logger.warning("보관소 검색 실패: %s", e)
+        return {"status": "UPSTREAM_ERROR", "오류": f"{type(e).__name__}: {e}",
+                "_guidance": "보관소 조회 실패 — 자료가 없다는 뜻이 아님"}
+    try:
+        st = precedent_archive.stats()
+        out["보관소"] = {"본문있는_판결": st["본문처리됨"], "목록": st["총건수"], "마지막_수집": st["마지막_수집"]}
+    except Exception:  # noqa: BLE001
+        pass
+    out["status"] = "OK" if out["results"] else "NOT_FOUND"
+    if not out["results"]:
+        out["_guidance"] = ("보관소에 없습니다 — 법원이 골라 공개한 하급심만 있으므로 판결이 없다는 뜻은 아닙니다. "
+                            "court_case_search(법제처 실시간)·nts_ruling_search(세무)도 확인하고, 원문은 판결서 사본제공 신청으로.")
     return out
 
 
@@ -528,7 +622,7 @@ if __name__ == "__main__":
 
     log_path = configure_logging()
     install_unknown_tool_hint()
-    logger.info("nts-tax-mcp 확장판 기동 — 기존 9개 + 법제처 12개 도구 (로그: %s)", log_path)
+    logger.info("nts-tax-mcp 확장판 기동 — 기존 9개 + 법제처 12개 + 보관소 1개 도구 (로그: %s)", log_path)
     start_enforcement_refresh()
 
     # mcp.run() 대신 앱을 직접 만들어 접근 토큰 게이트를 한 겹 두른다.

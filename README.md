@@ -2,15 +2,15 @@
 
 **한국 세법·법령 통합 검색 MCP 서버.** 국세청 국세법령정보시스템(taxlaw.nts.go.kr),
 지방세법령정보시스템(olta.re.kr), 법제처 국가법령정보센터(law.go.kr)를 하나의 커넥터로
-묶어 **도구 21개**로 검색합니다. 심판례·판례·질의회신은 결정문 **전문**(붙임 HWP)까지,
+묶어 **도구 22개**로 검색합니다. 심판례·판례·질의회신은 결정문 **전문**(붙임 HWP)까지,
 법령은 조문·부칙·조문 개정 diff까지 Claude 채팅에서 바로 조회하고, 인용한 문서번호의
 실존 여부까지 검증합니다. 국세청 시스템에 없는 조세심판원 결정은 국가법령정보센터
 재결례(약 14만 건)에서 자동으로 보충합니다.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![MCP](https://img.shields.io/badge/MCP-streamable--http-black)
-![tools](https://img.shields.io/badge/tools-21-brightgreen)
-![status](https://img.shields.io/badge/version-v5.11.2-informational)
+![tools](https://img.shields.io/badge/tools-22-brightgreen)
+![status](https://img.shields.io/badge/version-v5.12.1-informational)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 ```bash
@@ -40,9 +40,9 @@ python server_ext.py          # http://0.0.0.0:8000/mcp (포트는 PORT 환경�
   IP에서만** 동작하므로 서버 공인 IP를 사전 등록해야 합니다. 미설정 시 법령정보 도구만
   `AUTH_ERROR`를 반환하고 나머지 9개는 정상 동작합니다.
 
-## 제공 도구 (21개)
+## 제공 도구 (22개)
 
-실제 운영 서버는 `server_ext.py`로 구동되어 21개가 모두 열려 있습니다.
+실제 운영 서버는 `server_ext.py`로 구동되어 22개가 모두 열려 있습니다.
 모든 응답에는 `status` 필드가 포함됩니다 — `OK` / `NOT_FOUND`(결과 없음, **부존재 판단 가능**)
 / `UPSTREAM_ERROR`·`PARSE_ERROR`(원천 접근·해석 실패, **부존재 단정 금지**) / `AUTH_ERROR` /
 `INVALID_INPUT`. 파라미터 상세는 [도구 파라미터 참고](#도구-파라미터-참고)에 있습니다.
@@ -61,12 +61,13 @@ python server_ext.py          # http://0.0.0.0:8000/mcp (포트는 PORT 환경�
 | `nts_and_olta_precedent_search` | 국세+지방세 조세심판원 계열을 한 번에, 중복 제거해서 검색 — 국가법령정보센터 조세심판원 결정도 함께 (`law_tax_tribunal`, v5.11) |
 | `verify_citations` | 인용된 문서번호(국세·지방세) 실존 여부 일괄 검증 — 인용 환각 방지 (v5.4). 조세심판원 결정은 국가법령정보센터도 확인 (v5.10) |
 
-### 확장 12개 (법제처 law.go.kr, `server_ext.py`에서만 추가)
+### 확장 13개 (법제처 law.go.kr 12개 + 하급심 판결 보관소 1개, `server_ext.py`에서만 추가)
 
 | 도구 | 용도 |
 |---|---|
 | `court_case_search` | 법제처 판례 검색 (대법원·하급심, 국세청 시스템 판례와 별도 DB) |
 | `court_case_detail` | 판례 본문 전문 조회 (판시사항·판결요지·참조조문·판례내용) |
+| `court_case_archive_search` | **하급심 판결 보관소(로컬) 전문검색** — 법제처 하급심 약 10만 건(법원 선별·국세청·산재·지방세) + 각급 법원 '주요판결' 게시판 판결문(스캔본은 OCR). 본문 전체를 관련도순으로, 사건번호 정확 조회, 전문 읽기 (v5.12) |
 | `tax_tribunal_decision_search` | **조세심판원 결정 검색·전문** — 국가법령정보센터 조세심판원 재결례 약 14만 건(국세·지방세·옛 국심). 국세법령정보시스템에 없는 심판례도 여기 있음. 키워드(사건명/본문)·청구번호·일련번호로, 전문(주문·이유·관련법령)까지 (v5.10) |
 | `law_interpretation_search` | 법령해석례 검색/본문 조회 |
 | `law_history_search` | 법령 연혁(전체 시행본 목록: 시행일자·공포번호·MST) 조회 — 개명된 법(상속세법→상속세 및 증여세법 등)은 같은 법령ID의 개명 전 시행본까지 포함 (v5.8) |
@@ -106,7 +107,7 @@ Claude 채팅에서 자연어로 물어보면 됩니다.
 pip install -r requirements.txt
 
 python server.py         # 기본 9개 (국세·지방세·집행기준·인용검증) — 키 불필요
-python server_ext.py     # 21개 (기본 9개 + 법제처 12개) — LAW_API_OC 필요
+python server_ext.py     # 22개 (기본 9개 + 법제처 12개 + 보관소 1개) — LAW_API_OC 필요
 ```
 
 기본적으로 `http://0.0.0.0:8000/mcp` 에서 streamable-http 방식으로 서비스됩니다.
@@ -143,7 +144,7 @@ PORT=8765 python server_ext.py
 ### 서버컴퓨터 상시 구동 + Tailscale Funnel (현재 운영 방식, 2026-08~)
 
 Railway 크레딧 소진으로 서버가 다운된 뒤(2026-08-08), 자체 서버컴퓨터에서 상시 구동하는
-방식으로 전환했습니다. 21개 도구(`server_ext.py`)가 이 방식으로 운영됩니다.
+방식으로 전환했습니다. 22개 도구(`server_ext.py`)가 이 방식으로 운영됩니다.
 
 1. 서버컴퓨터 관리자 PowerShell에서 `setup.ps1` 1회 실행 — GitHub에서 소스를 받아
    의존성을 설치하고, Windows 작업 스케줄러에 `nts-tax-mcp`(부팅 시 SYSTEM 권한 자동 실행)를
@@ -290,12 +291,14 @@ python nts_search.py "조정대상지역" -c precedent -n 10
 ```
 nts-tax-mcp/
 ├── server.py                    # MCP 서버 본체 (FastMCP) — 기본 도구 9개 (국세+지방세+집행기준+인용검증)
-├── server_ext.py                # 확장 진입점 — server.py 9개 + 법제처 12개 = 21개 도구
+├── server_ext.py                # 확장 진입점 — server.py 9개 + 법제처 12개 + 보관소 1개 = 22개 도구
 ├── nts_tax_ruling_search.py     # 국세: taxlaw.nts.go.kr 검색 클라이언트
 ├── nts_enforcement.py           # 국세: 세목별 집행기준 책자(PDF) 받기·쪼개기·조회 + 주기 확인 (v5.9)
 ├── olta_tax_ruling_search.py    # 지방세: olta.re.kr 검색 클라이언트
 ├── law_go_kr.py                 # 법령정보: law.go.kr Open API 클라이언트 (판례/법령/해석례/행정규칙/조약/자치법규)
 ├── hwp_text.py                  # 붙임 HWP 5.0 → 본문 텍스트 변환 (전문 조회용, v5.5)
+├── precedent_archive.py         # 하급심 판결 보관소 — 수집(법제처·국세청)·SQLite FTS5 검색 (v5.12)
+├── court_boards.py              # 보관소 2단계 — 각급 법원 주요판결 게시판 판결문·OCR (v5.12)
 ├── auth_gate.py                 # 사람별 URL 토큰 게이트 + 발급·조회·폐기 CLI
 ├── test_mcp_client.py           # 서버 상태 독립 점검 스크립트
 ├── usage_stats.py               # 도구 호출 집계 — 날짜별·도구별·결과별 (logs/ 읽기, v5.11.1)
@@ -490,6 +493,45 @@ nts-tax-mcp/
 법제처 판례 DB에는 국세청이 넘겨준 판례(`서울고등법원-2022-누-45199` 꼴, 법원명 빈칸)가
 섞여 있는데, 이들은 법제처 API가 본문을 주지 않습니다. `court_case_search` 결과에
 `본문조회` 안내가 붙으니 `nts_ruling_get_full_text`로 읽으세요.
+
+### `court_case_archive_search` (하급심 판결 보관소, v5.12, `server_ext.py`)
+
+서버에 모아 둔 하급심 판결에서 **본문 전체를** 검색합니다. 법제처·국세청을 실시간으로 부르지 않아 빠르고,
+관련도순(bm25)으로 줍니다. 법원이 골라 공개한 판결만 있으므로 없다고 판결이 없는 것은 아닙니다.
+
+| 파라미터 | 설명 |
+|---|---|
+| `query` | 검색어 — 공백으로 나눈 낱말은 AND. 3글자 이상은 전문색인(빠름), 2글자는 본문 대조(느림) |
+| `case_no` | 사건번호 정확 조회 (`2016나2029584`·`서울고등법원-2016-나-2029584`·`서울고법 2016나2029584`를 같은 번호로 봄) |
+| `court` | 법원명 일부 (`서울고등`) |
+| `source` | `법원선별` · `국세청` · `산재` · `지방세` · `법원게시판` 중 하나 |
+| `date_from` / `date_to` | 선고일 YYYYMMDD (게시판은 선고일을 못 찾으면 게시일) |
+| `limit` / `offset` | 결과 수(최대 50)·건너뛸 수 |
+| `doc_id` | 검색 결과의 `id` — 주면 그 판결 전문 (`max_chars`·`start_char`로 이어 읽기) |
+
+`court_case_search`가 사건번호로 법제처에서 못 찾으면 이 보관소도 자동으로 봅니다(`보관소_결과`).
+
+검색은 15초(`NTS_ARCHIVE_SEARCH_DEADLINE`)를 넘으면 끊고 좁혀서 다시 찾으라고 안내하며, 총건수는 1,000건까지만 셉니다.
+보관소 DB는 수 GB라 **SSD에 두세요** — `NTS_ARCHIVE_PATH`(DB 파일)와 `NTS_ARCHIVE_FILES`(게시판 첨부 원본 폴더)를
+`local_env.bat`에 적으면 서버와 수집기가 함께 따릅니다(v5.12.1 — 하드디스크에서는 검색 한 번에 수십 초가 걸렸습니다).
+
+**수집**: `precedent_archive.py`가 서버와 별도 프로세스로 돕니다. 작업 스케줄러 `nts-archive-collect`(1단계 — 법제처 목록·본문,
+국세청 붙임 전문)와 `nts-archive-courts`(2단계 — 법원 게시판)가 시간마다 깨우고, 이미 돌고 있으면 바로 끝납니다. 끊겨도
+DB(`data/archive/precedents.sqlite`, 커밋 안 함)의 상태로 이어 받고, 다 받은 뒤에는 새로 올라온 것만 받습니다.
+
+```bash
+python precedent_archive.py stats                       # 출처별 건수·상태
+python precedent_archive.py search "주식매수청구권" --court 서울고등
+python precedent_archive.py run --phase law --limit 100  # 손으로 일부만
+```
+
+| 수집 원천 | 본문을 받는 길 | 허용 근거 |
+|---|---|---|
+| 법제처 판례 API 하급심(`org=400202`) — 법원 선별·산재·지방세 | `lawService` XML `<판례내용>` | 공동활용 이용안내: 영리 포함 자유 활용, 출처 표시 |
+| 법제처 판례 API 하급심 — 국세청 출처 | 법제처가 본문을 안 줘 국세청 붙임(HWP) 전문 | 국세청 판례 공개 화면과 같은 경로 |
+| 대법원 '전국법원 주요판결' 게시판(각급 법원 주요판결 모음) | 첨부 PDF·HWP(`file.scourt.go.kr/dcboard/`), 스캔본은 Windows 기본 OCR(한국어) | 법원 저작권보호정책(출처 표시 자유 이용), robots.txt 허용 경로만 |
+
+자동 수집을 금지하거나(엘박스 약관), 실명확인·결제가 필요한 곳(판결서 인터넷열람)은 모으지 않습니다.
 
 ### `tax_tribunal_decision_search` (조세심판원 결정, v5.10, `server_ext.py`)
 
@@ -701,7 +743,8 @@ v5.8부터 `원문` 앞에 섞이던 조문번호·시행일자·`000000`·`N` �
 ## 변경 이력
 
 버전별 상세 변경 내용은 [CHANGELOG.md](CHANGELOG.md)를 참고하세요.
-최신은 **v5.11.2** (2026-11-26) — 판례 검색 '하위법원' 필터 버그 수정 · 사건번호 정확 조회 · 인용 검증에 판결 번호.
+최신은 **v5.12** (2026-11-27) — 하급심 판결 보관소(`court_case_archive_search`, 법제처 하급심 약 10만 건 + 법원 주요판결 게시판).
+그 전 **v5.11.2** (2026-11-26) — 판례 검색 '하위법원' 필터 버그 수정 · 사건번호 정확 조회 · 인용 검증에 판결 번호.
 그 전 **v5.11** (2026-11-23) — 주제 검색에도 국가법령정보센터 조세심판원 결정을 함께 (`law_tax_tribunal`).
 그 전 **v5.10** (2026-11-23) — 조세심판원 결정 보충 조회(국가법령정보센터, `tax_tribunal_decision_search`) · 만료 인증서 대비.
 그 전 **v5.9.1** (2026-11-23) — 운영 보강: 로그 회전·시각 기록 · 없는 도구 이름 안내 · 점검 스크립트 인코딩.
