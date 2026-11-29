@@ -28,7 +28,7 @@ from typing import Optional
 
 import requests
 
-from mcp.server.fastmcp import FastMCP
+from mcp_compat import PORT, make_server  # mcp 1.x(FastMCP)·2.x(MCPServer) 양쪽 (mcp_compat.py)
 
 from nts_tax_ruling_search import NtsTaxLawClient, NtsParseError, COLLECTIONS
 from olta_tax_ruling_search import (
@@ -40,11 +40,7 @@ from law_go_kr import (LawGoKrClient, LawGoKrError, LawGoKrAuthError, LawGoKrNot
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("nts-tax-mcp")
 
-PORT = int(os.environ.get("PORT", 8000))
-
-mcp = FastMCP(
-    "nts-tax-ruling",
-    instructions=(
+SERVER_INSTRUCTIONS = (
         "대한민국 국세법령정보시스템(taxlaw.nts.go.kr) + 지방세법령정보시스템(olta.re.kr) "
         "통합검색 도구입니다. 국세(사전답변·질의회신·조세심판원·법원판례)는 nts_ruling_search, "
         "지방세(취득세·재산세 등 조세심판원·감사원·헌재·자치단체 질의회신)는 olta_ruling_search를 "
@@ -87,11 +83,9 @@ mcp = FastMCP(
         "자료 부존재로 판단해도 됨, 단 법령 조문 도구는 위 안내를 따를 것) · UPSTREAM_ERROR/PARSE_ERROR(원천 사이트 접근·해석 실패 — "
         "자료가 없다고 절대 단정하지 말 것) · AUTH_ERROR(law.go.kr 인증 실패 — 부존재와 무관, "
         "서버 관리자 확인 필요) · INVALID_INPUT(입력 형식 오류)."
-    ),
-    host="0.0.0.0",
-    port=PORT,
-    stateless_http=False,
-)
+    )
+
+mcp = make_server("nts-tax-ruling", SERVER_INSTRUCTIONS)
 
 # ---------------------------------------------------------------------------
 # 오류 응답 계약: 원천 접근 실패와 '결과 0건'을 구분해서 반환한다.
@@ -1071,5 +1065,7 @@ def verify_citations(doc_nos: Optional[list] = None, search_local_tax: bool = Tr
 
 
 if __name__ == "__main__":
+    import uvicorn
+    from mcp_compat import HOST, http_app
     start_enforcement_refresh()
-    mcp.run(transport="streamable-http")
+    uvicorn.run(http_app(mcp), host=HOST, port=PORT)

@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import law_go_kr  # noqa: E402
 import server_ext  # noqa: E402
-from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
+from mcp_compat import ToolError  # noqa: E402
 
 
 def _flush_root():

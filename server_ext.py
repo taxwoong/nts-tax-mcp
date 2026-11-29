@@ -104,7 +104,10 @@ usage_logger = logging.getLogger("nts-tax-mcp.usage")
 def result_status_and_size(out) -> tuple:
     """도구 결과(변환 전 dict든 변환 뒤 content 목록이든)에서 (status, 응답 글자 수). status 키가 없으면 OK."""
     try:
-        content = out[0] if isinstance(out, tuple) else out
+        if hasattr(out, "content") and not isinstance(out, (dict, list, tuple)):  # mcp 2.x CallToolResult
+            content = out.content
+        else:
+            content = out[0] if isinstance(out, tuple) else out
         if isinstance(content, dict):
             return str(content.get("status") or "OK"), len(json.dumps(content, ensure_ascii=False, default=str))
         texts = [getattr(c, "text", "") or "" for c in (content or [])]
@@ -120,7 +123,7 @@ def result_status_and_size(out) -> tuple:
 
 def install_unknown_tool_hint(server=None) -> None:
     """FastMCP 도구 관리자의 call_tool을 감싼다 — 없는 도구면 안내가 붙은 오류, 모든 호출은 집계 한 줄."""
-    from mcp.server.fastmcp.exceptions import ToolError
+    from mcp_compat import ToolError
 
     tm = (server or mcp)._tool_manager
     if getattr(tm.call_tool, "_with_hint", False):
@@ -646,22 +649,21 @@ if __name__ == "__main__":
     from auth_gate import TokenGate, describe
     from server import start_enforcement_refresh
 
+    from mcp_compat import HOST, LOG_LEVEL, MCP_PATH, PORT, http_app, sdk_version
+
     log_path = configure_logging()
     install_unknown_tool_hint()
-    logger.info("nts-tax-mcp 확장판 기동 — 기존 9개 + 법제처 12개 + 보관소 1개 도구 (로그: %s)", log_path)
+    logger.info("nts-tax-mcp 확장판 기동 — 기존 9개 + 법제처 12개 + 보관소 1개 도구 (mcp %s, 로그: %s)",
+                sdk_version(), log_path)
     start_enforcement_refresh()
 
-    # mcp.run() 대신 앱을 직접 만들어 접근 토큰 게이트를 한 겹 두른다.
-    # (mcp.run(transport="streamable-http")이 내부적으로 하던 것과 동일한 구성)
-    app = TokenGate(
-        mcp.streamable_http_app(),
-        mcp_path=mcp.settings.streamable_http_path,
-    )
+    # mcp.run() 대신 앱을 직접 만들어 접근 토큰 게이트를 한 겹 두른다 (mcp 1.x·2.x 공통 — mcp_compat.http_app)
+    app = TokenGate(http_app(mcp), mcp_path=MCP_PATH)
     logger.info("접근 제어: %s", describe(app))
     uvicorn.run(
         app,
-        host=mcp.settings.host,
-        port=mcp.settings.port,
-        log_level=mcp.settings.log_level.lower(),
+        host=HOST,
+        port=PORT,
+        log_level=LOG_LEVEL.lower(),
         log_config=None,  # uvicorn이 자기 콘솔 핸들러를 달지 않게 — configure_logging의 파일 하나로 모은다
     )

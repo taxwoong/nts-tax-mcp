@@ -12,7 +12,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![MCP](https://img.shields.io/badge/MCP-streamable--http-black)
 ![tools](https://img.shields.io/badge/tools-22-brightgreen)
-![status](https://img.shields.io/badge/version-v5.13.0-informational)
+![status](https://img.shields.io/badge/version-v5.14.0-informational)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 ```bash
@@ -129,6 +129,11 @@ python server_ext.py     # 22개 (기본 9개 + 법제처 12개 + 보관소 1개
 
 기본적으로 `http://0.0.0.0:8000/mcp` 에서 streamable-http 방식으로 서비스됩니다.
 포트는 환경변수 `PORT`로 바꿉니다.
+
+**mcp 파이썬 SDK는 2.x(2.3.0에서 검증)를 씁니다** (v5.14). 2.0에서 `FastMCP`가 `MCPServer`로 바뀐 것은 `mcp_compat.py`가
+흡수하므로 1.x(≥1.2)에서도 그대로 돕니다. 2.x는 `streamable_http_app(host=…)`가 `127.0.0.1`이면 localhost가 아닌 Host 요청을
+막는데(DNS 리바인딩 방지), 이 서버는 `0.0.0.0`을 넘겨 리버스 프록시(Tailscale Funnel 등) 뒤에서도 받습니다 — `HOST`
+환경변수로 바꿀 수 있습니다. 2.x는 동기 도구를 작업 스레드에서 돌려 느린 원천 호출이 다른 요청을 막지 않습니다.
 
 ```bash
 PORT=8765 python server_ext.py
@@ -307,7 +312,9 @@ python nts_search.py "조정대상지역" -c precedent -n 10
 
 ```
 nts-tax-mcp/
-├── server.py                    # MCP 서버 본체 (FastMCP) — 기본 도구 9개 (국세+지방세+집행기준+인용검증)
+├── server.py                    # MCP 서버 본체 — 기본 도구 9개 (국세+지방세+집행기준+인용검증)
+├── mcp_compat.py                # mcp SDK 1.x(FastMCP)·2.x(MCPServer) 양쪽에서 돌게 하는 얇은 층 (v5.14)
+├── law_extras.py                # 부칙 특례 자동 표시·조문 인용 검증·별표·서식 (v5.13)
 ├── server_ext.py                # 확장 진입점 — server.py 9개 + 법제처 12개 + 보관소 1개 = 22개 도구
 ├── nts_tax_ruling_search.py     # 국세: taxlaw.nts.go.kr 검색 클라이언트
 ├── nts_enforcement.py           # 국세: 세목별 집행기준 책자(PDF) 받기·쪼개기·조회 + 주기 확인 (v5.9)
@@ -779,7 +786,8 @@ v5.8부터 `원문` 앞에 섞이던 조문번호·시행일자·`000000`·`N` �
 ## 변경 이력
 
 버전별 상세 변경 내용은 [CHANGELOG.md](CHANGELOG.md)를 참고하세요.
-최신은 **v5.13** (2026-11-29) — 법제처 공식 MCP와 비교해 보완: 부칙 특례 자동 표시 · 조문 인용·숫자 검증 · 별표·서식 · 판례 참조법령 검색.
+최신은 **v5.14** (2026-11-29) — mcp 파이썬 SDK 2.x(2.3.0)로 이전 · 동기 도구가 서버를 막지 않음 · setup.ps1이 requirements를 덮어쓰던 문제.
+그 전 **v5.13** (2026-11-29) — 법제처 공식 MCP와 비교해 보완: 부칙 특례 자동 표시 · 조문 인용·숫자 검증 · 별표·서식 · 판례 참조법령 검색.
 그 전 **v5.12** (2026-11-27) — 하급심 판결 보관소(`court_case_archive_search`, 법제처 하급심 약 10만 건 + 법원 주요판결 게시판).
 그 전 **v5.11.2** (2026-11-26) — 판례 검색 '하위법원' 필터 버그 수정 · 사건번호 정확 조회 · 인용 검증에 판결 번호.
 그 전 **v5.11** (2026-11-23) — 주제 검색에도 국가법령정보센터 조세심판원 결정을 함께 (`law_tax_tribunal`).

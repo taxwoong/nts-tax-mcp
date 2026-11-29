@@ -33,13 +33,10 @@ Remove-Item "src.zip" -Force
 Remove-Item "_src" -Recurse -Force
 Write-Host "소스 다운로드 완료"
 
-# 3. requirements 핀 — mcp 2.0.0에서 mcp.server.fastmcp 제거되어 서버가 안 뜸 (2026-08-08 확인)
-@"
-mcp[cli]>=1.2.0,<2.0.0
-requests>=2.31.0
-beautifulsoup4>=4.12.0
-"@ | Set-Content -Encoding UTF8 requirements.txt
-Write-Host "requirements.txt 핀 적용 (mcp<2.0.0)"
+# 3. requirements — 저장소의 requirements.txt를 그대로 쓴다 (v5.14, 2026-11-29).
+#    예전에는 mcp<2.0 핀을 넣으려고 이 자리에서 3줄짜리로 덮어써 olefile·pypdf·OCR 패키지가 빠졌다.
+#    mcp 2.x는 mcp_compat.py가 흡수하므로 핀이 필요 없다.
+Write-Host "requirements.txt 사용 (mcp 2.x, 저장소 그대로)"
 
 # 4. 가상환경 + 의존성 (절대경로 사용)
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
