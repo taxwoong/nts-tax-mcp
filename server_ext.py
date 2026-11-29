@@ -7,6 +7,7 @@ server_ext.py — nts-tax-mcp 확장 진입점
 실행: PORT=8734 LAW_API_OC=<발급받은 기관코드> python server_ext.py
 (run_server.bat이 이 파일을 실행한다. server.py는 수정하지 않는다.)
 """
+import concurrent.futures
 import difflib
 import json
 import logging
@@ -14,6 +15,7 @@ import logging.handlers
 import os
 import time
 from pathlib import Path
+from typing import Optional
 
 import requests
 
@@ -427,7 +429,7 @@ def law_history_search(law_name: str, law_id: str = "", current_only: bool = Fal
 @mcp.tool()
 def law_article_as_of(law_name: str, article_no: str, as_of_date: str = "",
                       law_id: str = "", max_chars: int = 6000, query: str = "",
-                      addenda_check: bool = True) -> dict:
+                      addenda_check: Optional[bool] = None) -> dict:
     """법령 조문 원문 — 현행(기준일 생략 시 오늘) 또는 과거·미래 특정 시점
 
     현행 조문 확인(as_of_date 생략 = 오늘, 한국 시간)과 예규 회신일·판결 선고일 당시의 조문
@@ -460,24 +462,51 @@ def law_article_as_of(law_name: str, article_no: str, as_of_date: str = "",
         max_chars: 원문 최대 길이 (기본 6000). 응답에 "잘림" 항목이 있으면
             거기 안내된 길이 이상으로 지정해 다시 호출하면 전문을 받는다.
         query: 별표 목록을 거를 낱말 (article_no="별표"일 때)
-        addenda_check: False면 부칙 특례 확인을 건너뛴다 (조문을 여러 개 빠르게 훑을 때)
+        addenda_check: 부칙 특례 확인 여부 — 생략하면 서버 설정(server_settings.py, 기본 켜짐)을 따르고, 확인이 한도
+            (기본 3초) 안에 안 끝나면 그 응답에서는 생략한다(안내 표시). True면 서버 설정이 꺼져 있어도 확인하고 끝까지
+            기다린다(최대 20초). False면 건너뛴다 (조문을 여러 개 빠르게 훑을 때)
     """
     import law_extras
     as_of = as_of_date or _today_kst()
     if law_extras.is_attachment_ref(article_no):
         return _with_article_guide(_safe(law_extras.law_attachments, _law, law_name, as_of, article_no, query,
                                          law_id, max(max_chars, 12000)))
+    import server_settings
+    explicit = addenda_check is True
+    if addenda_check is None:
+        addenda_check = bool(server_settings.get("addenda_check"))
+        if not addenda_check:
+            out = _with_article_guide(_safe(_law.law_article_as_of, law_name, as_of, article_no, law_id, max_chars))
+            if isinstance(out, dict) and out.get("원문"):
+                out["부칙_확인"] = {"상태": "서버 설정에서 자동 확인이 꺼져 있음 — 특례가 없다는 뜻이 아님. 과세기간·거래일 기준 "
+                                          "적용 규정이 중요하면 addenda_check=true로 다시 조회하거나 law_addenda_search(article_no)"}
+            return out
+    if not addenda_check:
+        return _with_article_guide(_safe(_law.law_article_as_of, law_name, as_of, article_no, law_id, max_chars))
+    # 부칙 확인을 조문 조회와 동시에 시작한다 — 걸리는 시간이 '합'이 아니라 '둘 중 긴 쪽'이 되게 (v5.14.2)
+    future = _ADDENDA_POOL.submit(law_extras.addenda_notes, _law, law_name, article_no, as_of, law_id)
     out = _with_article_guide(_safe(_law.law_article_as_of, law_name, as_of, article_no, law_id, max_chars))
-    if addenda_check and isinstance(out, dict) and out.get("원문"):
-        try:
-            notes = law_extras.addenda_notes(_law, law_name, article_no, as_of, law_id)
-        except Exception as e:  # noqa: BLE001 — 부칙 확인 실패가 조문 응답을 깨지 않게
-            logger.info("부칙 특례 확인 건너뜀: %s", mask_oc(e))
-            out["부칙_확인"] = {"상태": "확인 실패 — 특례가 없다는 뜻이 아님. law_addenda_search(article_no)로 직접 확인"}
-        else:
-            if notes:
-                out["부칙_확인"] = {"안내": law_extras.ADDENDA_GUIDE, "항목": notes}
+    if not (isinstance(out, dict) and out.get("원문")):
+        return out  # 조문이 없으면 부칙은 기다리지 않는다 (확인은 뒤에서 마저 해 저장된다)
+    budget = 20.0 if explicit else float(server_settings.get("addenda_budget_sec"))
+    try:
+        notes = future.result(timeout=budget)
+    except concurrent.futures.TimeoutError:
+        logger.info("부칙 특례 확인이 %.1f초 안에 안 끝나 이번 응답에서 생략: %s %s", budget, law_name, article_no)
+        out["부칙_확인"] = {"상태": (f"부칙 확인이 {budget:g}초 안에 끝나지 않아 이번 응답에서는 생략 — 특례가 없다는 뜻이 아님. "
+                                    "확인은 뒤에서 마저 하므로 잠시 뒤 같은 조회를 다시 하면 바로 붙고, 기다려 받으려면 "
+                                    "addenda_check=true")}
+    except Exception as e:  # noqa: BLE001 — 부칙 확인 실패가 조문 응답을 깨지 않게
+        logger.info("부칙 특례 확인 건너뜀: %s", mask_oc(e))
+        out["부칙_확인"] = {"상태": "확인 실패 — 특례가 없다는 뜻이 아님. law_addenda_search(article_no)로 직접 확인"}
+    else:
+        if notes:
+            out["부칙_확인"] = {"안내": law_extras.ADDENDA_GUIDE, "항목": notes}
     return out
+
+
+# 부칙 확인을 조문 조회와 동시에 돌리는 작업자 — 한도를 넘긴 확인도 끝까지 돌아 법제처 응답을 캐시에 남긴다
+_ADDENDA_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="addenda")
 
 
 @mcp.tool()

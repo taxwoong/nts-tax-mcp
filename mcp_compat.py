@@ -27,7 +27,7 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", 8000))
 MCP_PATH = "/mcp"
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
-APP_VERSION = "5.14.0"  # serverInfo.version (2.x는 비워 두면 빈 문자열을 보낸다 — 1.x는 SDK 버전을 보냈다)
+APP_VERSION = "5.14.1"  # serverInfo.version (2.x는 비워 두면 빈 문자열을 보낸다 — 1.x는 SDK 버전을 보냈다)
 
 __all__ = ["ToolError", "MCP_MAJOR", "HOST", "PORT", "MCP_PATH", "LOG_LEVEL", "APP_VERSION", "make_server", "http_app",
            "sdk_version"]

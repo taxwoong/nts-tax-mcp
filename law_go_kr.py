@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import html
+import threading
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,7 @@ TIMEOUT = 20
 # 다시 받게 되므로, 응답을 짧게 캐싱한다. 법령 개정은 실시간이 아니므로 안전.
 _CACHE_TTL = 600   # 초
 _CACHE_MAX = 16    # 전문 XML이 커서(수십만 자) 항목 수로 메모리 상한
+_cache_lock = threading.Lock()  # 조문 조회와 부칙 확인을 동시에 돌린다(v5.14.2) — 덜어내기·넣기를 한 번에
 _cache = {}        # key -> (만료시각, 응답텍스트)
 
 _TAG_RE = re.compile(r"<([^/>\s]+)>\s*(.*?)\s*</\1>", re.S)
@@ -318,9 +320,10 @@ def _get(endpoint: str, **params) -> str:
     text = r.text
     if "인증" in text[:500] and "실패" in text[:500]:
         raise LawGoKrAuthError("law.go.kr 인증 실패 — OC 또는 IP 등록 확인 필요 (open.law.go.kr에서 현재 서버 IP 등록)")
-    if len(_cache) >= _CACHE_MAX:
-        del _cache[min(_cache, key=lambda k: _cache[k][0])]
-    _cache[key] = (now + _CACHE_TTL, text)
+    with _cache_lock:
+        if len(_cache) >= _CACHE_MAX and key not in _cache:
+            _cache.pop(min(_cache, key=lambda k: _cache[k][0]), None)
+        _cache[key] = (now + _CACHE_TTL, text)
     return text
 
 

@@ -12,7 +12,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![MCP](https://img.shields.io/badge/MCP-streamable--http-black)
 ![tools](https://img.shields.io/badge/tools-22-brightgreen)
-![status](https://img.shields.io/badge/version-v5.14.0-informational)
+![status](https://img.shields.io/badge/version-v5.14.1-informational)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 ```bash
@@ -314,6 +314,7 @@ python nts_search.py "조정대상지역" -c precedent -n 10
 nts-tax-mcp/
 ├── server.py                    # MCP 서버 본체 — 기본 도구 9개 (국세+지방세+집행기준+인용검증)
 ├── mcp_compat.py                # mcp SDK 1.x(FastMCP)·2.x(MCPServer) 양쪽에서 돌게 하는 얇은 층 (v5.14)
+├── server_settings.py           # 재시작 없이 바꾸는 서버 설정 — 부칙 특례 자동 확인 on/off (v5.14.1)
 ├── law_extras.py                # 부칙 특례 자동 표시·조문 인용 검증·별표·서식 (v5.13)
 ├── server_ext.py                # 확장 진입점 — server.py 9개 + 법제처 12개 + 보관소 1개 = 22개 도구
 ├── nts_tax_ruling_search.py     # 국세: taxlaw.nts.go.kr 검색 클라이언트
@@ -617,12 +618,31 @@ python precedent_archive.py run --phase law --limit 100  # 손으로 일부만
 | `law_id` | 법령ID 필터 — 생략하면 이름이 정확히 같은 법령으로 좁힌다(시행령·시행규칙 제외, 같은 이름 ID가 여럿이면 그 ID들) (v5.7.1·v5.7.2) |
 | `max_chars` | 원문 최대 길이 (기본 6000). 조문이 이보다 길면 응답에 `"잘림"` 항목으로 전체 길이가 안내되며, 그 길이 이상으로 지정해 다시 호출하면 전문 반환 |
 | `query` | `article_no="별표"`(목록)일 때 제목·내용 낱말로 거르기 (예: `"내용연수"`) (v5.13) |
-| `addenda_check` | `false`면 부칙 특례 확인을 건너뜀 (조문을 빠르게 여러 개 훑을 때, 기본 `true`) (v5.13) |
+| `addenda_check` | 부칙 특례 확인 — 생략하면 **서버 설정**을 따름(기본 켜짐), `true`/`false`를 주면 그 호출만 설정보다 우선 (v5.13·v5.14.1) |
 
 **부칙_확인** (v5.13): 본문 문구와 다르게 적용되는 부칙(특례·경과조치)이 있으면 자동으로 붙습니다. 그 조문을 언급한 부칙 중
 '…개정규정에도 불구하고'·'특례'가 있고 최근 4년 안에 공포됐거나 기준연도를 언급한 항, 최근 경과조치, 아직 시행 전 개정의 부칙입니다.
 예: 소득세법 제59조의2(본문 '13세 이상') → 2026.4.21 개정 부칙 제2조 '2026년 과세기간분 9세 이상'. 확인에 실패하면
 '확인 실패 — 특례가 없다는 뜻이 아님'으로 표시합니다. 조회 1번에 법제처 요청이 하나 더 나갑니다(약 1초).
+
+**빠르게 — 동시에, 한도 안에서** (v5.14.1): 부칙 확인은 조문 조회와 **동시에** 시작합니다. 조문이 준비된 뒤 **3초**
+(`addenda_budget_sec`) 안에 부칙 확인이 안 끝나면, 그 응답에서는 빼고 '시간이 걸려 이번엔 생략 — 특례가 없다는 뜻이 아님'을 적습니다.
+확인은 뒤에서 마저 해서 결과를 저장하므로, 같은 조회를 다시 하면 바로 붙습니다. 호출에서 `addenda_check=true`를 주면 한도 없이
+(최대 20초) 기다립니다.
+
+**서버 전체 스위치** (v5.14.1): 자동 확인을 아예 끄거나 한도를 바꿀 수 있습니다. **재시작 없이 바로 적용**됩니다.
+
+```bash
+python server_settings.py addenda_check off   # 끄기
+python server_settings.py addenda_check on    # 켜기 (기본)
+python server_settings.py addenda_budget_sec 5   # 부칙 확인을 기다리는 한도(초, 기본 3)
+python server_settings.py status              # 현재 값
+```
+
+설정은 `data/server_settings.json`(커밋 안 함)에 남고 서버가 호출 때마다 바뀌었는지 봅니다. 꺼 두면 조문 응답의 `부칙_확인`에
+'자동 확인이 꺼져 있음 — 특례가 없다는 뜻이 아님'을 적어 AI가 필요할 때 `addenda_check=true`나 `law_addenda_search`로 확인하게 합니다.
+처음 기본값은 환경변수 `NTS_ADDENDA_CHECK=on|off`로도 정할 수 있습니다. `verify_citations(text=…)`의 숫자 대조는 이 스위치와 상관없이
+부칙을 봅니다(검증이 목적이라서).
 
 **별표·별지서식** (v5.13): `article_no`에 `"별표 6"`·`"별표 1의2"`·`"별지 제1호서식"`을 주면 그 시행본 통합본의 별표 내용(표 글자)과
 원문 PDF 링크를, `"별표"`만 주면 목록을 줍니다. 번호 없는 단일 별표(`[별표]`)는 `"별표"`나 `"별표 1"`로 받습니다.
@@ -786,7 +806,8 @@ v5.8부터 `원문` 앞에 섞이던 조문번호·시행일자·`000000`·`N` �
 ## 변경 이력
 
 버전별 상세 변경 내용은 [CHANGELOG.md](CHANGELOG.md)를 참고하세요.
-최신은 **v5.14** (2026-11-29) — mcp 파이썬 SDK 2.x(2.3.0)로 이전 · 동기 도구가 서버를 막지 않음 · setup.ps1이 requirements를 덮어쓰던 문제.
+최신은 **v5.14.1** (2026-11-29) — 부칙 특례 자동 확인을 서버 전체에서 켜고 끄는 스위치(재시작 불필요).
+그 전 **v5.14** (2026-11-29) — mcp 파이썬 SDK 2.x(2.3.0)로 이전 · 동기 도구가 서버를 막지 않음 · setup.ps1이 requirements를 덮어쓰던 문제.
 그 전 **v5.13** (2026-11-29) — 법제처 공식 MCP와 비교해 보완: 부칙 특례 자동 표시 · 조문 인용·숫자 검증 · 별표·서식 · 판례 참조법령 검색.
 그 전 **v5.12** (2026-11-27) — 하급심 판결 보관소(`court_case_archive_search`, 법제처 하급심 약 10만 건 + 법원 주요판결 게시판).
 그 전 **v5.11.2** (2026-11-26) — 판례 검색 '하위법원' 필터 버그 수정 · 사건번호 정확 조회 · 인용 검증에 판결 번호.
