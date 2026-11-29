@@ -375,13 +375,34 @@ def _require_exact_name(rows: list, law_name: str):
 class LawGoKrClient:
     # ---------- 판례 (법제처 제공 대법원·하급심) ----------
     def search_cases(self, keyword: str, court: str = "", date_from: str = "",
-                     date_to: str = "", display: int = 10, page: int = 1, case_no: str = ""):
+                     date_to: str = "", display: int = 10, page: int = 1, case_no: str = "", ref_law: str = ""):
         """target=prec 판례 검색. court: '대법원' / '하위법원'(=하급심, 대법원 외 전부) / 개별 법원명
         ('서울고등법원' 등) / 빈값=전체. date_from/date_to: YYYYMMDD (선고일자 범위).
         case_no(또는 keyword 자체가 '2017나2027639' 같은 사건번호)면 사건번호로 정확히 찾는다."""
         no = _case_no(case_no) or _case_no(keyword)
         if no:
             return self._find_case_by_no(no)
+        if ref_law:  # 참조법령 검색(JO) — 법제처는 query를 함께 주면 그것을 참조법령명으로 바꿔 JO를 무시한다
+            ref = re.sub(r"\s+", " ", ref_law.strip())
+            if re.search(r"제\s*\d+\s*조\s*의\s*\d+", ref):
+                # JO는 가지조문을 받지 않는다 (2026-11-29 실측: '상속세 및 증여세법 제18조' 116건, '…제18조의2' 0건,
+                # '소득세법 제59조의2' 0건) — 0건을 '그런 판례 없음'으로 읽지 않게 본문 검색으로 대신한다
+                params = dict(target="prec", query=ref, display=display, page=page, search=2)
+                params.update(_court_params(court))
+                if date_from or date_to:
+                    params["prncYd"] = f"{date_from or '19450815'}~{date_to or '20991231'}"
+                out = self._case_rows(_get("lawSearch.do", **params))
+                out["검색방식"] = f"본문에 '{ref}'가 든 판례 (가지조문은 법제처 참조법령 검색이 받지 않아 본문 검색으로 대신)"
+                return out
+            params = dict(target="prec", JO=ref, display=display, page=page)
+            params.update(_court_params(court))
+            if date_from or date_to:
+                params["prncYd"] = f"{date_from or '19450815'}~{date_to or '20991231'}"
+            out = self._case_rows(_get("lawSearch.do", **params))
+            out["검색방식"] = f"참조법령 '{ref}'"
+            if keyword:
+                out["안내"] = "참조법령 검색은 키워드와 함께 쓸 수 없어 keyword는 쓰지 않았습니다 — 결과의 사건명으로 거르세요"
+            return out
         params = dict(target="prec", query=keyword, display=display, page=page, search=2)
         params.update(_court_params(court))
         if date_from or date_to:

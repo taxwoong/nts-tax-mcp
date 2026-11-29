@@ -383,7 +383,7 @@ NTS/OLTA의 법원판례와 **별도 DB**라 문서번호 체계도 다르고 �
 | `olta_collection_search` | OLTA | keyword, category, page, view_count, date_from/to(서버단), sort |
 | `olta_get_detail` | OLTA | category, doc_id |
 | `nts_and_olta_precedent_search` | NTS·OLTA·law.go.kr | keyword, view_count, tax_type_filter — `law_tax_tribunal` 묶음 포함(국세·지방세 결과와 겹치는 건 제외, v5.11) |
-| `verify_citations` | NTS·OLTA·law.go.kr | doc_nos(최대 10), search_local_tax — 문서번호 실존 일괄 검증 (v5.4). 조심·국심은 NTS 다음에 법제처 재결례 확인 (v5.10) |
+| `verify_citations` | NTS·OLTA·law.go.kr | doc_nos(최대 10), search_local_tax — 문서번호 실존 일괄 검증 (v5.4). 조심·국심은 NTS 다음에 법제처 재결례 확인 (v5.10). text·as_of_date — 글 속 조문 인용(법령명 해석은 target=law 현행 검색의 이름 정확 일치) 실존·삭제·숫자 대조 + 부칙 특례 숫자 (v5.13) |
 
 `verify_citations` 매칭 규칙: 정규화(공백·하이픈 제거) 후 ① 완전일치 → ② **접미 일치**
 (6자 이상·숫자 포함). 접미로 한정하는 이유는 실무 축약이 앞쪽 기관명을 생략하는 형태
@@ -396,13 +396,13 @@ NTS/OLTA의 법원판례와 **별도 DB**라 문서번호 체계도 다르고 �
 
 | 도구 | target | 주요 파라미터 |
 |---|---|---|
-| `court_case_search` | prec | keyword, case_no(사건번호 정확 조회 `nb`, v5.11.2), court(`대법원`·`하위법원`→`org` 400201·400202, 개별 법원명→`curt` — v5.11.1까지 '하위법원'을 `curt`로 넘겨 늘 0건), date_from/to, display, page. 하급심은 일부만 수록 |
+| `court_case_search` | prec | keyword, case_no(사건번호 정확 조회 `nb`, v5.11.2), court(`대법원`·`하위법원`→`org` 400201·400202, 개별 법원명→`curt` — v5.11.1까지 '하위법원'을 `curt`로 넘겨 늘 0건), date_from/to, display, page. 하급심은 일부만 수록 · ref_law(참조법령 `JO` — query와 함께 주면 법제처가 query를 참조법령명으로 바꿔 JO를 무시하므로 단독, v5.13) |
 | `court_case_detail` | prec | case_serial, max_chars |
 | `court_case_archive_search` | (로컬) precedents.sqlite | query(FTS5 trigram·bm25, 2글자는 LIKE), case_no, court, source, date_from/to, limit, offset, doc_id, max_chars, start_char (v5.12) |
 | `tax_tribunal_decision_search` | ttSpecialDecc | keyword(search_body=False 사건명·청구번호 / True 본문), doc_no, serial, date_from/to(`rslYd`), display, page, max_chars, start_char — 의결일 최신순(`sort=ddes`) (v5.10) |
 | `law_interpretation_search` | expc | keyword, display, serial |
 | `law_history_search` | law/eflaw | law_name, law_id, current_only |
-| `law_article_as_of` | eflaw(목록)→eflaw(통합본) | law_name, article_no, as_of_date(생략 시 오늘, v5.7.3), law_id |
+| `law_article_as_of` | eflaw(목록)→eflaw(통합본) | law_name, article_no, as_of_date(생략 시 오늘, v5.7.3), law_id, query, addenda_check — 부칙_확인(통합본 부칙 중 그 조문 언급 항 선별, v5.13), 별표·서식(통합본 XML `<별표단위>`: 별표번호·가지번호·별표구분·별표제목·별표내용·별표서식PDF파일링크, v5.13) |
 | `law_article_diff` | eflaw(목록)→eflaw(통합본) | law_name, article_no, date_from, date_to, law_id, max_chars, find_change (v5.4) |
 | `law_addenda_search` | eflaw(목록·통합본 부칙) / law(시행 전 개정의 공포본 부칙, 폴백) | law_name/mst, law_id, as_of_date, promul_no, article_no, recent, max_chars |
 | `admin_rule_search` | admrul | keyword, serial, display |

@@ -50,7 +50,9 @@ mcp = FastMCP(
         "지방세(취득세·재산세 등 조세심판원·감사원·헌재·자치단체 질의회신)는 olta_ruling_search를 "
         "사용하세요. 국세/지방세를 모두 아우르는 질문이면 nts_and_olta_precedent_search로 "
         "한 번에 검색하고 중복 없이 결과를 받을 수 있습니다. 답변 초안에 인용한 문서번호는 "
-        "verify_citations로 실존 여부를 일괄 검증할 수 있습니다. 기본통칙·집행기준은 "
+        "verify_citations로 실존 여부를 일괄 검증할 수 있고, 답변 초안 글 전체를 verify_citations(text=…)에 "
+        "넣으면 법령 조문 인용(실존·삭제·숫자 대조, 숫자가 본문에 없으면 부칙 특례까지)과 글 속 문서번호를 함께 "
+        "검증합니다 — 의견서·답변을 내기 전에 쓰세요. 기본통칙·집행기준은 "
         "nts_ruling_search(statute_types=['기본통칙','집행기준'])로 찾고, 집행기준 전문·조문별 목록은 "
         "nts_enforcement_standard로 보세요 — 법제처 admin_rule_search에는 없습니다.\n"
         "**조세심판원 결정은 국세법령정보시스템에 다 있지 않습니다** — 국세청 쪽에서 못 찾았다고 "
@@ -72,7 +74,10 @@ mcp = FastMCP(
         "조문은 law_article_as_of(as_of_date 생략 = 오늘)로 확인하고, 인용할 때는 적용시행본(시행일자·"
         "공포번호)과 기준일을 함께 밝히세요. 최근 개정과 경과 특례는 본문이 아니라 부칙에 있으니 "
         "law_addenda_search(article_no)로 확인하세요(예: 자녀세액공제 연령기준 — 소득세법 제59조의2는 "
-        "'13세 이상'이지만 2026년 과세기간분은 2026.4.21 개정 부칙 특례로 '9세 이상'). 응답에 "
+        "'13세 이상'이지만 2026년 과세기간분은 2026.4.21 개정 부칙 특례로 '9세 이상'). law_article_as_of 응답에 "
+        "부칙_확인이 붙어 있으면 본문과 다르게 적용되는 부칙(특례·경과조치)이 있다는 뜻이니 반드시 반영하세요. "
+        "세율표·내용연수표·과태료 기준 같은 별표·별지서식은 law_article_as_of(article_no='별표 6', 목록은 '별표'+query)로 "
+        "봅니다. 판례를 조문 기준으로 찾을 때는 court_case_search(ref_law='법인세법 제52조'). 응답에 "
         "시행예정_부분이 있으면 그 부분은 아직 시행 전이니 시행일과 함께 안내하고, 과거 기준일 응답의 "
         "공포본_참고·주의도 따르세요. 아직 국회 계류 중인 개정안(예: 2026년 세제개편안)은 공포 전이라 "
         "현행 법령 도구에 나오지 않는 것이 정상입니다. 법령 조문 도구(law_article_as_of·"
@@ -804,6 +809,21 @@ _LOCAL_TAX_DOC_RE = re.compile(r"^(조심\d{4}지|감심제?\d{2,4}|\d{2,4}헌[�
 
 _VERIFY_MAX = 10  # 호출당 검증 상한 (문서번호 1건당 원천 검색 1~2회가 나가므로 제한)
 
+# 글 속 문서번호 — 국세청·조세심판원 표기와 판결 사건번호 (조문 '제59조의2'·날짜 '2026년'은 걸리지 않게 사건부호를 한정)
+_DOC_IN_TEXT = [
+    re.compile(r"(?:조심|국심)\s*-?\s*\d{4}\s*-?\s*[가-힣]{1,2}\s*-?\s*\d{1,5}"),
+    re.compile(r"(?:서면|사전|기준|법규|질의|재산|소득|법인|부가)[가-힣]*\s*-\s*\d{4}\s*-\s*[가-힣]+\s*-\s*\d+"),
+    re.compile(r"(?:대법원|[가-힣]{2,6}(?:고등|지방|행정)법원|[가-힣]{2,4}(?:고법|지법))?\s*(?<!\d)(?:19|20)?\d{2}"
+               r"(?:가합|가단|가소|구합|구단|고합|고단|고정|재다|재두|카합|나|다|두|누|구|노|도|허|후|므|스|마|그|머)\d{1,7}(?!\d)"),
+]
+
+
+def _doc_nos_in_text(text: str) -> list:
+    out = []
+    for rx in _DOC_IN_TEXT:
+        out += [m.group(0).strip() for m in rx.finditer(text)]
+    return list(dict.fromkeys(out))[:_VERIFY_MAX]
+
 
 def _collect_nts_candidates(doc_no: str) -> list:
     """문서번호를 검색어로 국세 시스템을 조회해 (doc_no, 메타) 후보 목록을 반환."""
@@ -950,7 +970,8 @@ def _verify_one_citation(raw: str, search_local_tax: bool) -> dict:
 
 
 @mcp.tool()
-def verify_citations(doc_nos: list, search_local_tax: bool = True) -> dict:
+def verify_citations(doc_nos: Optional[list] = None, search_local_tax: bool = True,
+                     text: str = "", as_of_date: str = "") -> dict:
     """인용된 국세·지방세 문서번호(사건번호)들이 실제 존재하는지 일괄 검증합니다.
 
     답변·의견서 초안에 인용한 예규·심판례·판례 번호가 실재하는지 확인하는
@@ -967,6 +988,11 @@ def verify_citations(doc_nos: list, search_local_tax: bool = True) -> dict:
         search_local_tax: False면 지방세 시스템 검색을 생략 (국세 문서만 검증할 때
             왕복 절약). 지방세 표기(조심YYYY지…, 감심…, 헌재 사건번호)는 이 값과
             무관하게 지방세 시스템을 확인합니다.
+        text: (v5.13) 답변·의견서 글을 그대로 — 그 안의 **법령 조문 인용**('소득세법 제59조의2',
+            '상증법 제18조의2', '같은 법 시행령 제88조 제1항')을 찾아 실존·삭제 여부와 인용문의 숫자
+            (세·원·%·년)를 원문과 대조하고, 숫자가 본문에 없으면 부칙 특례에서도 찾습니다('조문_인용').
+            글 속 문서번호(조심·서면·사전·판결 사건번호)도 함께 뽑아 위 문서번호 검증을 합니다.
+        as_of_date: 조문 대조 기준일 YYYYMMDD (생략하면 오늘) — 예규·처분 당시 법으로 대조할 때
 
     Returns:
         요약: {확인, 미확인, 판단불가} 건수
@@ -974,12 +1000,25 @@ def verify_citations(doc_nos: list, search_local_tax: bool = True) -> dict:
             "확인"(실존, 문서 메타 포함) / "미확인"(원천에서 못 찾음, 유사문서_후보 포함 가능)
             / "판단불가"(원천 접근 실패 — 부존재로 단정 금지)
         미확인이라도 표기 변형·미색인 자료(감사원 국세 결정례, 아주 오래된 예규 등)일 수
-        있으니 유사문서_후보와 키워드 재검색으로 확인하세요. 법령 조문 인용의 검증은
-        law_article_as_of를 사용하세요.
+        있으니 유사문서_후보와 키워드 재검색으로 확인하세요.
+        조문_인용 (text를 줬을 때): 인용별 판정 '확인'/'조문 없음'/'삭제된 조문'/'법령 없음'/'판단불가',
+            숫자_대조(원문에_있음·본문엔_없고_부칙에_있음·못_찾음), 부칙_확인(특례·경과조치)
     """
+    statute = None
+    if text and str(text).strip():
+        import law_extras
+        try:
+            statute = law_extras.verify_statute_citations(_tt, str(text), as_of_date or "")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("조문 인용 검증 실패: %s", mask_oc(e))
+            statute = {"status": "UPSTREAM_ERROR", "오류": mask_oc(f"{type(e).__name__}: {e}")}
+        found = _doc_nos_in_text(str(text))
+        doc_nos = list(dict.fromkeys(list(doc_nos or []) + found))
+        if not doc_nos:
+            return {"status": "OK", "조문_인용": statute}
     if not isinstance(doc_nos, list) or not doc_nos:
         return {"status": "INVALID_INPUT",
-                "오류": "doc_nos는 문서번호 문자열의 목록이어야 합니다 (1~10건)"}
+                "오류": "doc_nos(문서번호 목록, 1~10건)나 text(검증할 글) 중 하나는 주세요"}
 
     head = doc_nos[:_VERIFY_MAX]
     targets = [d.strip() for d in head if isinstance(d, str) and d.strip()]
@@ -1020,6 +1059,8 @@ def verify_citations(doc_nos: list, search_local_tax: bool = True) -> dict:
         out["무시된_입력"] = [repr(d)[:40] for d in invalid]
     if skipped > 0:
         out["안내"] = f"호출당 최대 {_VERIFY_MAX}건 — 뒤의 {skipped}건은 검증되지 않음 (나눠서 재호출)"
+    if statute is not None:
+        out["조문_인용"] = statute
     if counts["미확인"]:
         out["_guidance"] = (
             "'미확인'은 '존재하지 않음'과 동의어가 아닙니다 — 표기 변형이나 원천 미색인"

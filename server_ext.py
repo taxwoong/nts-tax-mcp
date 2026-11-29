@@ -213,7 +213,8 @@ def _with_article_guide(out):
 
 @mcp.tool()
 def court_case_search(keyword: str = "", court: str = "", date_from: str = "",
-                      date_to: str = "", display: int = 10, page: int = 1, case_no: str = "") -> dict:
+                      date_to: str = "", display: int = 10, page: int = 1, case_no: str = "",
+                      ref_law: str = "") -> dict:
     """법제처(law.go.kr) 판례 검색 — 대법원·하급심 판례를 키워드나 사건번호로 찾는다.
 
     국세청 시스템(nts_ruling_search)의 법원판례와 별개로, 법제처가 제공하는 법원 판례 DB를 검색한다.
@@ -229,10 +230,12 @@ def court_case_search(keyword: str = "", court: str = "", date_from: str = "",
         page: 페이지 번호
         case_no: 사건번호로 정확히 찾기 (예: "2013가합63177"). 없으면 그 번호를 본문에 언급한 판결
             (대개 상급심 — 원심 판단이 요약돼 있음)을 '이_번호를_언급한_판결'로 함께 준다
+        ref_law: 참조법령으로 찾기 (v5.13) — "법인세법 제52조"처럼 주면 그 조문을 참조조문으로 든 판례
+            (키워드 검색보다 정확). 법제처 API가 참조법령 검색과 키워드를 함께 받지 않아 keyword는 쓰지 않는다
     """
-    if not (keyword or "").strip() and not (case_no or "").strip():
-        return {"status": "INVALID_INPUT", "오류": "keyword나 case_no 중 하나는 주세요"}
-    out = _safe(_law.search_cases, keyword, court, date_from, date_to, display, page, case_no)
+    if not (keyword or "").strip() and not (case_no or "").strip() and not (ref_law or "").strip():
+        return {"status": "INVALID_INPUT", "오류": "keyword·case_no·ref_law 중 하나는 주세요"}
+    out = _safe(_law.search_cases, keyword, court, date_from, date_to, display, page, case_no, ref_law)
     if isinstance(out, dict) and out.get("status") == "NOT_FOUND" and out.get("사건번호_정확조회"):
         # 법제처에 없는 사건번호 — 로컬 보관소(법원 주요판결 게시판 판결문 포함)도 본다
         hits = _archive_lookup(out["사건번호_정확조회"])
@@ -420,7 +423,8 @@ def law_history_search(law_name: str, law_id: str = "", current_only: bool = Fal
 
 @mcp.tool()
 def law_article_as_of(law_name: str, article_no: str, as_of_date: str = "",
-                      law_id: str = "", max_chars: int = 6000) -> dict:
+                      law_id: str = "", max_chars: int = 6000, query: str = "",
+                      addenda_check: bool = True) -> dict:
     """법령 조문 원문 — 현행(기준일 생략 시 오늘) 또는 과거·미래 특정 시점
 
     현행 조문 확인(as_of_date 생략 = 오늘, 한국 시간)과 예규 회신일·판결 선고일 당시의 조문
@@ -436,19 +440,41 @@ def law_article_as_of(law_name: str, article_no: str, as_of_date: str = "",
       있던 조문(시행 전)이면 기준일 이전 마지막 공포본의 같은 조문을 함께 준다 — '주의'를 따를 것.
     - 원문의 〈개정 2024.12.31, 2025.12.23〉 같은 주석은 그 항의 개정 이력이다.
     개정규정의 적용례("시행 이후 양도분부터 적용" 등)는 law_addenda_search(article_no)로 본다.
+    - **부칙_확인**(v5.13): 본문 문구와 다르게 적용되는 부칙(특례·경과조치)이 있으면 자동으로 붙인다 —
+      예: 소득세법 제59조의2 본문은 '13세 이상'이지만 2026.4.21 개정 부칙 제2조로 2026년 과세기간분은 '9세 이상'.
+      있으면 답변 전에 그 과세기간·거래일에 어느 규정이 적용되는지 반드시 확인한다.
+    - **별표·별지서식**(v5.13): article_no에 "별표 6"·"별표6의2"·"별지 제1호서식"을 주면 그 별표 내용(표)과 PDF 링크,
+      "별표"만 주면 목록(query로 제목·내용 낱말 거르기 — 예: query="내용연수"). 세율표·내용연수표·과태료 기준 등.
 
     NOT_FOUND는 조문이 없다고 단정하지 말고 신설 전·조번호 오류 가능성을 확인한다(_guidance 참고).
 
     Args:
         law_name: 법령명 (예: "소득세법 시행령") — 약칭 불가, 이름이 정확히 같은 법령이 없으면 INVALID_INPUT
-        article_no: 조번호 — "162" 또는 가지조문 "104의3" 형식 ("제104조의3"도 됨, 항·호는 빼고)
+        article_no: 조번호 — "162" 또는 가지조문 "104의3" 형식 ("제104조의3"도 됨, 항·호는 빼고).
+            별표·서식은 "별표 6"·"별표"(목록)·"별지 제1호서식"
         as_of_date: 기준일 YYYYMMDD — 생략하면 오늘(현행). 예규 회신일 "20080715"처럼 과거 시점도 가능
         law_id: 법령ID 필터 — 생략하면 이름이 정확히 같은 법령으로 좁힌다(시행령·시행규칙 제외)
         max_chars: 원문 최대 길이 (기본 6000). 응답에 "잘림" 항목이 있으면
             거기 안내된 길이 이상으로 지정해 다시 호출하면 전문을 받는다.
+        query: 별표 목록을 거를 낱말 (article_no="별표"일 때)
+        addenda_check: False면 부칙 특례 확인을 건너뛴다 (조문을 여러 개 빠르게 훑을 때)
     """
-    return _with_article_guide(_safe(_law.law_article_as_of, law_name, as_of_date or _today_kst(),
-                                     article_no, law_id, max_chars))
+    import law_extras
+    as_of = as_of_date or _today_kst()
+    if law_extras.is_attachment_ref(article_no):
+        return _with_article_guide(_safe(law_extras.law_attachments, _law, law_name, as_of, article_no, query,
+                                         law_id, max(max_chars, 12000)))
+    out = _with_article_guide(_safe(_law.law_article_as_of, law_name, as_of, article_no, law_id, max_chars))
+    if addenda_check and isinstance(out, dict) and out.get("원문"):
+        try:
+            notes = law_extras.addenda_notes(_law, law_name, article_no, as_of, law_id)
+        except Exception as e:  # noqa: BLE001 — 부칙 확인 실패가 조문 응답을 깨지 않게
+            logger.info("부칙 특례 확인 건너뜀: %s", mask_oc(e))
+            out["부칙_확인"] = {"상태": "확인 실패 — 특례가 없다는 뜻이 아님. law_addenda_search(article_no)로 직접 확인"}
+        else:
+            if notes:
+                out["부칙_확인"] = {"안내": law_extras.ADDENDA_GUIDE, "항목": notes}
+    return out
 
 
 @mcp.tool()
