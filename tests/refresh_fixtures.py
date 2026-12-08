@@ -88,8 +88,12 @@ def capture_olta(manifest: dict):
     from olta_tax_ruling_search import OltaTaxLawClient
 
     client = OltaTaxLawClient()
-    save_gz("olta_search.html.gz", client._post_search(OLTA_KEYWORD))
-    save_gz("olta_search_empty.html.gz", client._post_search(EMPTY_KEYWORD))
+    # v5.15: 통합검색(/search/, robots 금지) 대신 목록 화면·세목별검색 — olta_search*.html.gz(예전 통합검색)는
+    # 더 갱신하지 않는다
+    save_gz("olta_list_tribunal.html.gz", client._fetch_page("tax_tribunal", OLTA_KEYWORD))
+    save_gz("olta_list_court.html.gz", client._fetch_page("court", OLTA_KEYWORD))
+    save_gz("olta_list_local.html.gz", client._fetch_page("local_gov_ruling", OLTA_KEYWORD))
+    save_gz("olta_list_empty.html.gz", client._fetch_page("tax_tribunal", EMPTY_KEYWORD))
     manifest["olta"] = {"keyword": OLTA_KEYWORD, "empty_keyword": EMPTY_KEYWORD}
 
 

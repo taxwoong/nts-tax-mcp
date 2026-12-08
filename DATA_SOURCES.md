@@ -157,12 +157,21 @@ NTST_FLE_ID (검색 응답에 이미 포함)
 
 ## 2. 지방세법령정보시스템 (olta.re.kr)
 
-### 호출 방식
-- 엔드포인트: `POST https://olta.re.kr/search/PU_0003_search.jsp`
-- 요청: `csrfToken=null`(문자열 그대로, 실질 검증 없음), `query`, `querySub`
-- 응답: **HTML** (BeautifulSoup 파싱, 화면 구조 변경시 깨질 수 있음)
-- 인증: JSESSIONID 쿠키 (진입 페이지 GET 1회로 확보)
+### 호출 방식 (v5.15 — 카테고리별 목록 화면으로 이전)
+- **v5.14까지의 통합검색(`/search/PU_0003_search.jsp`)은 robots.txt가 막는 경로라 v5.15에서 쓰지 않는다**
+  (2026-12-08 확인: `Disallow: /e-book/, /search/, /mobile/, /video/`). 지금은 허용 경로인 카테고리별 목록 화면과
+  세목별검색을 부른다.
+- 목록: `POST https://olta.re.kr/explainInfo/<목록화면>.do` — 폼 `searchType=1, detailSearchIsOnOff=on, query,
+  startCount(10건 단위), sort(RANK/DATE), collection, startDate/endDate(YYYY.MM.DD), searchField=ALL, range=ALL`.
+  응답은 **HTML**(`p.count span` 총건수, `ul.search_out > li` 항목). 카테고리별 화면은 아래 코드표.
+- 자치단체 질의회신: `GET /itemInfo/taxItemInfoList.do?menuNo=10010000&upperMenuId=10000000&lawItem=80000&taxNo=`
+  (전 세목) `&srchWrd=&sdate=&edate=(YYYYMMDD)&pageIndex=&pageUnit=10&taxItemInfoAlign=0`(최신순). 약 3,700건, 최신 2021년.
+- 카테고리는 동시에(4개 스레드) 부르고, 실패한 카테고리만 status를 PARSE_ERROR/UPSTREAM_ERROR로 표시한다.
 - 주의: `www.olta.re.kr`은 일부 환경에서 DNS 문제 발생 → **`olta.re.kr`(www 없이) 사용**
+
+> 아래 '카테고리'·'반환 필드'·'검색 옵션' 표는 v5.14까지의 통합검색 기준 기록이다. v5.15 기준:
+> 7개 카테고리(아래 6개 + `local_gov_ruling` 자치단체 질의회신) 모두 페이지·기간·정렬을 지원하고(카테고리당 최대 10건/쪽),
+> 모든 카테고리의 본문을 `olta_get_detail`로 본다(법원판례 doc_id는 `관계번호_문서번호` 두 숫자).
 
 ### 호출 가능한 카테고리 (6개, 통합검색 결과 화면 기준)
 
@@ -369,19 +378,19 @@ NTS/OLTA의 법원판례와 **별도 DB**라 문서번호 체계도 다르고 �
 
 ---
 
-## 5. MCP 서버 노출 도구 요약 (현재 v5.12, `server_ext.py` 기준 22개)
+## 5. MCP 서버 노출 도구 요약 (현재 v5.15, `server_ext.py` 기준 28개)
 
 ### 기본 9개 (`server.py`)
 
 | 도구 | 소스 | 주요 파라미터 |
 |---|---|---|
-| `nts_ruling_search` | NTS (+ law.go.kr ttSpecialDecc) | keyword, collections, page, view_count(기본 5), date_from/to(클라단), sort, tax_type_filter, include_full_text(기본 false), statute_types(서버측 `mainIdCtl`, v5.9). precedent 검색 시 `law_tax_tribunal` 묶음(법제처 조세심판원 결정, 의결일 최신순, 이번 결과와 겹치는 건 제외, v5.11) |
+| `nts_ruling_search` | NTS (+ law.go.kr ttSpecialDecc) | keyword, collections, page, view_count(기본 5), date_from/to(서버단 `bltnStrtDtm`/`bltnEndDtm`, v5.15), date_base(decision 생산일 / registered 등록일 `schDtBase`, v5.15), sort(+registered_desc), 결과에 '해석정비' 표시(v5.15), tax_type_filter, include_full_text(기본 false), statute_types(서버측 `mainIdCtl`, v5.9). precedent 검색 시 `law_tax_tribunal` 묶음(법제처 조세심판원 결정, 의결일 최신순, 이번 결과와 겹치는 건 제외, v5.11) |
 | `nts_ruling_get_by_doc_no` | NTS (+ law.go.kr ttSpecialDecc) | doc_no — 요지·스니펫만. 조심·국심 번호가 NTS에 없으면 법제처 재결례로 (v5.10) |
 | `nts_ruling_get_full_text` | NTS (+ law.go.kr ttSpecialDecc) | doc_no, max_chars, start_char — 붙임 HWP 전문 (v5.5). 조심·국심이 NTS에 없거나 붙임이 없으면 법제처 재결례 전문 (v5.10) |
 | `nts_enforcement_standard` | NTS 전자도서관 책자(로컬 보관) | law_name, number(전체 번호=전문 / 앞부분=목록 / 생략=조문별 건수), max_items (v5.9) |
-| `olta_ruling_search` | OLTA | keyword, categories, view_count(최대 3 실효), tax_type_filter |
-| `olta_collection_search` | OLTA | keyword, category, page, view_count, date_from/to(서버단), sort |
-| `olta_get_detail` | OLTA | category, doc_id |
+| `olta_ruling_search` | OLTA | keyword, categories(7개, `local_gov_ruling` 포함), view_count(기본 5, 최대 10), tax_type_filter — 카테고리별 목록 화면 동시 호출 (v5.15) |
+| `olta_collection_search` | OLTA | keyword(빈 값+date_desc = 최근 자료), category, page, view_count, date_from/to(서버단), sort |
+| `olta_get_detail` | OLTA | category(7개 모두), doc_id, max_chars, start_char (v5.15) |
 | `nts_and_olta_precedent_search` | NTS·OLTA·law.go.kr | keyword, view_count, tax_type_filter — `law_tax_tribunal` 묶음 포함(국세·지방세 결과와 겹치는 건 제외, v5.11) |
 | `verify_citations` | NTS·OLTA·law.go.kr | doc_nos(최대 10), search_local_tax — 문서번호 실존 일괄 검증 (v5.4). 조심·국심은 NTS 다음에 법제처 재결례 확인 (v5.10). text·as_of_date — 글 속 조문 인용(법령명 해석은 target=law 현행 검색의 이름 정확 일치) 실존·삭제·숫자 대조 + 부칙 특례 숫자 (v5.13) |
 
@@ -408,6 +417,17 @@ NTS/OLTA의 법원판례와 **별도 DB**라 문서번호 체계도 다르고 �
 | `admin_rule_search` | admrul | keyword, serial, display |
 | `treaty_search` | trty | keyword, serial, display |
 | `ordinance_search` | ordin | keyword, region(클라단 필터), serial, display |
+
+### 추가 수집원 6개 (`server_more.py`, v5.15 — 파싱은 `extra_sources.py`)
+
+| 도구 | 원천 (2026-12-08 실측) | 주요 파라미터 |
+|---|---|---|
+| `nts_interpretation_changes` | NTS `ASIQTF001MR01` 세법해석정비 1,003건 — 하루 한 번 통째로 받아 `data/nts_interpretation_maintenance.json`(`nts_maintenance.py`) | keyword, doc_no, tax, status(완료/예정), page, view_count. 같은 색인으로 검색·조회·인용 검증 결과에 '해석정비' 표시, 정비로 삭제돼 NTS에서 사라진 문서는 verify_citations 판정 '정비삭제' |
+| `nts_notice_search` | NTS 고시 `ASISTF001MR01{ntarClCd:01}`(207)·훈령(`03`, 147), 연혁 `ASISTA011PR03`, 본문 `ASISTA011PR02`, 붙임 HWP | keyword, kind, notice_id, version_id, include_attachment, max_chars, start_char — 본문이 붙임뿐(경비율 고시 등)이면 붙임 글자 자동. 담당자 이름·전화(`ntstJrsdDnoCnoCntn`)는 싣지 않음 |
+| `nts_special_case_search` | NTS 납보위 심의사례 `ASIPRC019MR02{ntstDcmClCd:14}`(174, 붙임 HWP) · 감사원 심사청구 `ASIPDM001MR01{lnkClCd:02}`(3,129, 붙임 PDF) — 목록 전체를 하루 캐시 | source, keyword, case_no, tax, date_from/to, file_id(→전문), max_chars, start_char. 납보위 `fnm`(담당자 이름)은 싣지 않음 |
+| `nts_tax_summary_table` | NTS 세목별 요약정보 — 화면 `USEBGG001M.do`가 불러 쓰는 정적 표 `/html/U_<코드>.html`(39종: 고시이자율·세율·가산세·조세조약 제한세율 등) | code, keyword — 안내용이라 근거 조문 대조 안내 |
+| `olta_reference` | OLTA 운영예규 `/ordinance/basicGeneralPrincipleView.do?LawType=BGP_LTB·BGP_LTB_2·BGP_LT·BGP_LTAECA`(289·235·121·26개) · 게시판 `/cop/bbs/selectBoardList.do`(bbsId 171 훈령예규고시 110 · 214 시가표준액 50 · 242 입법예고 260 · 241 별표서식 811 · 261 참고자료 73), 글 `selectBoardArticle.do`, 첨부 `/cmm/fms/FileDown.do` | kind, keyword, law, article, rule_no, article_id, attachment_no, page, view_count, max_chars, start_char. 첨부 HWP·HWPX·HWPML(XML 한글)·PDF와 압축 안의 문서 글자를 읽음(20MB 상한) |
+| `ministry_interpretation_search` | law.go.kr `target={기관}CgmExpc` — 행안부 mois 3,322 · 관세청 kcs 503 · 국토부 molit 116 · 고용부 moel 100 등. 재정경제부 moef·국세청 nts는 목록만(상세는 국세법령정보시스템 링크) | org, keyword, serial, body_search(`search=2`), date_from/to(`explYd`), sort(`ddes`/`dasc`/`lasc`), page, display |
 
 전체 파라미터 설명은 `README.md`의 "도구 파라미터 참고" 참고.
 
@@ -462,8 +482,10 @@ PARSE_ERROR를 반환한다.
 3. ~~NTS 세목 코드 매핑~~ → **완료.** 세목 코드표(301 국세기본 ~ 315 교육세) 실측 확보,
    `ntstTlawClCdList` 서버측 필터 동작 검증. `tax_type_filter`에 정확한 세목명을 주면
    자동으로 서버측 필터를 사용하고, 그 외 문자열이면 클라이언트단 후처리로 동작.
-4. **NTS 기간 서버 필터** — 미해결 (통합검색 API에는 기간 파라미터가 없음이 재확인됨).
-   클라이언트단 필터로 계속 처리. 컬렉션별 전용 화면(사전답변 목록 등)은 추후 조사 가능.
+4. ~~NTS 기간 서버 필터~~ → **완료 (v5.15).** 통합검색 화면 스크립트가 `bltnStrtDtm=YYYYMMDD000000`,
+   `bltnEndDtm=YYYYMMDD999999`를 `schDtBase`(DCM_RGT_DTM 생산일 / FRS_RGT_DTM 등록일)와 함께 보낸다(2026-12-08 실측).
+   예전에 0건으로 깨졌던 건 형식이 달랐던 것. 이제 total_count도 기간 기준이고, 등록일 기준·등록일 정렬
+   (`FRS_RGT_DTM/DESC`)로 '최근 새로 올라온 해석'을 찾는다.
 5. ~~법제처 law.go.kr 통합~~ → **완료 (v5, 2026-08 서버컴퓨터 이전과 함께).** 판례
    (`prec`)·법령해석례(`expc`)·법령 연혁 및 특정 시점 조문(`law`/`eflaw`)·행정규칙
    (`admrul`)·조약(`trty`)·자치법규(`ordin`) 6개 target을 `law_go_kr.py`로 클라이언트화하고,
@@ -485,14 +507,15 @@ PARSE_ERROR를 반환한다.
 
 ### OLTA 컬렉션 코드표 (실측)
 
-| MCP 카테고리 | 서버 collection 값 | 본문 조회 |
-|---|---|---|
-| tax_tribunal | screen | 지원 |
-| audit | evaluation | 미지원 |
-| constitutional | ordinance | 지원 |
-| court | sentencing | 미지원 (URL 인자 2개 구조) |
-| mole_ruling | legal | 미지원 |
-| moi_ruling | authoritative | 미지원 |
+| MCP 카테고리 | 목록 화면 (v5.15) | 서버 collection 값 | 본문 조회 (v5.15) |
+|---|---|---|---|
+| tax_tribunal | judgeDecisionList.do | screen | judgeDecisionDetail.do?num= |
+| audit | dlbDcnList.do | evaluation | dlbDcnDetail.do?num= |
+| constitutional | constitutionDcnList.do | ordinance | constitutionDcnDetail.do?num= |
+| court | decisionList.do?menuNo=90010100&upperMenuId=90010000 (menuNo 없으면 500, 다른 화면엔 넣으면 깨짐) | sentencing_supreme (고등법원 포함) | detailView/decisionDtlView.do?num=&relationshipNum= (두 숫자) |
+| mole_ruling | lawInterpretationList.do | legal | lawInterpretationDetail.do?num= |
+| moi_ruling | authoInterpretationList.do | authoritative | authoInterpretationDetail.do?num= |
+| local_gov_ruling | /itemInfo/taxItemInfoList.do (lawItem=80000) | — | authoInterpretationLocalDetail.do?num= |
 
 ---
 

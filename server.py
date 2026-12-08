@@ -33,6 +33,7 @@ from mcp_compat import PORT, make_server  # mcp 1.x(FastMCP)·2.x(MCPServer) 양
 from nts_tax_ruling_search import NtsTaxLawClient, NtsParseError, COLLECTIONS
 from olta_tax_ruling_search import (
     OltaTaxLawClient, OltaParseError, ALL_CATEGORY_KEYS, normalize_doc_no,
+    SORT_OPTIONS as OLTA_SORT_OPTIONS,
 )
 from law_go_kr import (LawGoKrClient, LawGoKrError, LawGoKrAuthError, LawGoKrNotFound,
                        LawGoKrUpstreamError, mask_oc, parse_tax_tribunal_no, normalize_case_no)
@@ -43,14 +44,22 @@ logger = logging.getLogger("nts-tax-mcp")
 SERVER_INSTRUCTIONS = (
         "대한민국 국세법령정보시스템(taxlaw.nts.go.kr) + 지방세법령정보시스템(olta.re.kr) "
         "통합검색 도구입니다. 국세(사전답변·질의회신·조세심판원·법원판례)는 nts_ruling_search, "
-        "지방세(취득세·재산세 등 조세심판원·감사원·헌재·자치단체 질의회신)는 olta_ruling_search를 "
-        "사용하세요. 국세/지방세를 모두 아우르는 질문이면 nts_and_olta_precedent_search로 "
+        "지방세(취득세·재산세 등 행안부 질의회신(유권해석)·조세심판원·감사원·헌재·자치단체 질의회신)는 olta_ruling_search를 "
+        "사용하세요(기본 정확도순이라 옛 자료가 위에 올 수 있으니 최근 사례는 sort='date_desc').국세/지방세를 모두 아우르는 질문이면 nts_and_olta_precedent_search로 "
         "한 번에 검색하고 중복 없이 결과를 받을 수 있습니다. 답변 초안에 인용한 문서번호는 "
         "verify_citations로 실존 여부를 일괄 검증할 수 있고, 답변 초안 글 전체를 verify_citations(text=…)에 "
         "넣으면 법령 조문 인용(실존·삭제·숫자 대조, 숫자가 본문에 없으면 부칙 특례까지)과 글 속 문서번호를 함께 "
         "검증합니다 — 의견서·답변을 내기 전에 쓰세요. 기본통칙·집행기준은 "
         "nts_ruling_search(statute_types=['기본통칙','집행기준'])로 찾고, 집행기준 전문·조문별 목록은 "
         "nts_enforcement_standard로 보세요 — 법제처 admin_rule_search에는 없습니다.\n"
+        "**국세청 세법해석정비**: 정비로 삭제된 예규는 국세청 검색에서 사라지거나 옛 결론 그대로 남아 있습니다 — "
+        "검색·조회·verify_citations 결과에 '해석정비' 표시(삭제된 해석·유지사례)가 붙으면 삭제된 해석은 인용하지 "
+        "말고 유지사례를 보세요(자세히는 nts_interpretation_changes). 최근 새로 등록된 예규·판례는 "
+        "nts_ruling_search(date_base='registered', sort='registered_desc', date_from=…)로 찾습니다.\n"
+        "**그 밖의 자료**: 국세청 고시(경비율·기준시가·이자율 고시)·훈령은 nts_notice_search, 고시이자율·세율·가산세 "
+        "요약표는 nts_tax_summary_table, 납세자보호위원회 심의사례·감사원 심사청구 결정은 nts_special_case_search, "
+        "지방세 운영예규(기본통칙)와 행정안전부 고시·시가표준액 자료는 olta_reference, 행정안전부(지방세)·관세청 등 "
+        "부처가 직접 회신한 해석은 ministry_interpretation_search를 쓰세요.\n"
         "**조세심판원 결정은 국세법령정보시스템에 다 있지 않습니다** — 국세청 쪽에서 못 찾았다고 "
         "실존하지 않는다고 단정하지 마세요. 문서번호 조회·전문·인용 검증 도구는 조심·국심 번호를 "
         "국가법령정보센터(법제처) 조세심판원 재결례에서 자동으로 다시 찾습니다. 주제(키워드) 검색 — "
@@ -199,6 +208,49 @@ _olta_client = OltaTaxLawClient(
 )
 
 
+# ---------------------------------------------------------------------------
+# 세법해석정비 표시 (v5.15) — 정비로 삭제된 예규를 인용하지 않게 검색·조회·검증 결과에 붙인다
+# ---------------------------------------------------------------------------
+def _maint_index():
+    import nts_maintenance
+    idx = nts_maintenance.default_index()
+    idx.ensure(lambda: NtsTaxLawClient(verify_ssl=_nts_verify_ssl, timeout=90), wait=True)
+    return idx
+
+
+def _maint_note(doc_no):
+    if not doc_no:
+        return None
+    try:
+        return _maint_index().note(str(doc_no))
+    except Exception as e:  # noqa: BLE001 — 표시는 부가 기능이라 본 응답을 막지 않는다
+        logger.warning("세법해석정비 표시 실패: %s", e)
+        return None
+
+
+def _annotate_maintenance(res):
+    """국세청 검색 결과(컬렉션별 items)에 해석정비 표시를 붙인다. 붙인 건수를 돌려준다."""
+    if not isinstance(res, dict):
+        return 0
+    n = 0
+    for v in res.values():
+        if isinstance(v, dict) and isinstance(v.get("items"), list):
+            for it in v["items"]:
+                if isinstance(it, dict):
+                    note = _maint_note(it.get("doc_no"))
+                    if note:
+                        it["해석정비"] = note
+                        n += 1
+    if isinstance(res.get("items"), list):
+        for it in res["items"]:
+            if isinstance(it, dict):
+                note = _maint_note(it.get("doc_no"))
+                if note:
+                    it["해석정비"] = note
+                    n += 1
+    return n
+
+
 @mcp.tool()
 def nts_ruling_search(
     keyword: str,
@@ -211,6 +263,7 @@ def nts_ruling_search(
     tax_type_filter: Optional[str] = None,
     include_full_text: bool = False,
     statute_types: Optional[list] = None,
+    date_base: str = "decision",
 ) -> dict:
     """
     국세법령정보시스템 통합검색.
@@ -235,9 +288,14 @@ def nts_ruling_search(
         page: 페이지 번호 (1부터 시작). "더 보여줘" 같은 후속 요청시 2, 3...으로 증가
         view_count: 컬렉션별로 가져올 결과 개수 (기본 5). 넓게 훑어야 할 때만 늘리세요 —
             컬렉션 7개에 곱해지므로 20으로 올리면 최대 140건이 한 번에 돌아옵니다
-        date_from: 검색 시작일 YYYYMMDD (선택)
+        date_from: 검색 시작일 YYYYMMDD (선택) — 국세청 서버가 기간으로 걸러 total_count도 기간 기준
         date_to: 검색 종료일 YYYYMMDD (선택)
-        sort: "relevance"(정확도순, 기본) | "date_desc"(최신순) | "date_asc"(오래된순)
+        date_base: 기간 기준 — "decision"(생산·결정일, 기본) | "registered"(국세청 시스템 등록일).
+            **'최근 새로 올라온 예규·판례'는 date_base="registered" + date_from(예: 한 달 전) +
+            sort="registered_desc"** 로 찾습니다 — 예전 해석이라도 최근 등록된 것까지 걸립니다.
+            검색어는 비울 수 없으니 넓게 보려면 세목명(예: "양도소득세")이나 "세"를 쓰세요.
+        sort: "relevance"(정확도순, 기본) | "date_desc"(최신순) | "date_asc"(오래된순) |
+            "registered_desc"(등록일 최신순)
         tax_type_filter: 특정 세목만 보고 싶을 때 (예: "양도소득세", "부가가치세").
             결과의 세목명에 이 문자열이 포함된 것만 남깁니다.
         include_full_text: True로 주면 content/detail_content를 함께 반환합니다(기본 False).
@@ -279,17 +337,23 @@ def nts_ruling_search(
         tax_type_filter=tax_type_filter,
         include_full_text=include_full_text,
         statute_types=statute_types,
+        date_base=date_base,
     )
     # 클라이언트 캐시는 같은 dict를 돌려준다 — 여기서 키를 덧붙이거나 _cap_response가 항목을 덜어내면
     # 캐시까지 바뀌므로 복사본에 작업한다
     res = copy.deepcopy(res)
+    if _annotate_maintenance(res) and isinstance(res, dict):
+        res["해석정비_안내"] = ("'해석정비'가 붙은 항목은 국세청 세법해석정비 목록에 있는 해석입니다 — '정비로 삭제된 "
+                            "해석'은 인용하지 말고 유지사례를 보세요 (nts_interpretation_changes로 자세히).")
     # 심판·판례를 찾는 검색이면 국가법령정보센터 조세심판원 결정도 같이 찾아 붙인다 — 국세청에는
     # 조세심판원 결정이 다 있지 않다 (2026-11-23 실측: 주제 검색 표본 30건 중 4건이 국세청에 없음)
     searched_precedent = (collections and "precedent" in collections) or (not collections and not statute_types)
     if searched_precedent and isinstance(res, dict) and res.get("status") != "INVALID_INPUT":
         nts_items = (res.get("precedent") or {}).get("items") or []
+        # 법제처 조세심판원 묶음의 기간은 의결일 기준이다 — 등록일 기준 검색이면 기간을 넘기지 않는다
+        tt_from, tt_to = (date_from, date_to) if date_base in ("decision", "DCM_RGT_DTM") else (None, None)
         res["law_tax_tribunal"] = _tt_topic_section(
-            keyword, view_count, page, date_from, date_to, tax_type_filter,
+            keyword, view_count, page, tt_from, tt_to, tax_type_filter,
             exclude=_tt_keys(it.get("doc_no") for it in nts_items))
     return _cap_response(res)
 
@@ -321,7 +385,28 @@ def nts_ruling_get_by_doc_no(doc_no: str) -> dict:
     조세심판원 결정(조심·국심)이 국세법령정보시스템에 없으면 국가법령정보센터(법제처) 조세심판원
     재결례에서 자동으로 다시 찾습니다 — 응답의 '출처'를 확인하세요.
     """
-    return _with_tt_lookup(doc_no, _tool_guard(_client.get_by_doc_no, doc_no))
+    res = copy.deepcopy(_with_tt_lookup(doc_no, _tool_guard(_client.get_by_doc_no, doc_no)))
+    return _with_maintenance(doc_no, res)
+
+
+def _with_maintenance(doc_no: str, res):
+    """문서번호 조회·전문 응답에 해석정비 표시. 정비로 삭제돼 국세청에서 사라진 해석이면 '없는 문서'로
+    읽히지 않게 상태를 바꾼다 (실측: 서면-2021-법령해석법인-1922는 조회 NOT_FOUND, 정비 목록에는 있음)."""
+    if not isinstance(res, dict):
+        return res
+    _annotate_maintenance(res)
+    note = _maint_note(doc_no)
+    if not note:
+        return res
+    res["해석정비"] = note
+    if res.get("status") == "NOT_FOUND" and "삭제" in note.get("상태", ""):
+        import nts_maintenance
+        res["status"] = "OK"
+        res["found"] = False
+        res["message"] = ("국세청 검색에서는 빠졌지만 실존했던 해석입니다 — 국세청 세법해석정비로 삭제됐습니다. "
+                          "인용하지 말고 '해석정비'의 유지사례를 보세요.")
+        res["출처"] = nts_maintenance.SOURCE
+    return res
 
 
 @mcp.tool()
@@ -360,7 +445,8 @@ def nts_ruling_get_full_text(doc_no: str, max_chars: int = 30000,
         (법제처) 조세심판원 재결례의 전문(주문·이유·관련법령)을 대신 돌려줍니다 — '출처' 필드 참고.
     """
     res = _tool_guard(_client.get_full_text, doc_no, max_chars, start_char)
-    return _with_tt_full_text(doc_no, res, max_chars, start_char)
+    res = _with_tt_full_text(doc_no, res, max_chars, start_char)
+    return _with_maintenance(doc_no, copy.copy(res) if isinstance(res, dict) else res)
 
 
 _ENFORCEMENT_CAVEAT = (
@@ -453,28 +539,32 @@ def start_enforcement_refresh():
 def olta_ruling_search(
     keyword: str,
     categories: Optional[list] = None,
-    view_count: int = 20,
+    view_count: int = 5,
     tax_type_filter: Optional[str] = None,
+    sort: str = "relevance",
 ) -> dict:
     """
-    지방세법령정보시스템(olta.re.kr) 통합검색.
+    지방세법령정보시스템(olta.re.kr) 판례·해석 검색 (카테고리별로 동시에 찾아 한 번에 돌려줌).
 
     취득세·재산세·자동차세·지방소득세·등록면허세 등 지방세 관련 조세심판원 결정례,
     감사원 심사결정례, 헌법재판소 결정례, 법원판례, 법제처/행정안전부 유권해석,
-    자치단체 질의회신을 키워드로 검색합니다.
+    자치단체 질의회신을 키워드로 검색합니다. 결과의 doc_id로 olta_get_detail에서 본문을 읽습니다.
 
     국세(양도소득세·법인세·부가가치세 등)는 이 도구가 아니라 nts_ruling_search를 사용하세요.
 
     Args:
         keyword: 검색어 (예: "취득세 주택", "재산세 과세기준일")
         categories: 검색할 범위. 생략시 전체 검색.
-            선택 가능 값: "court"(법원판례), "moi_ruling"(행정안전부 유권해석),
-            "mole_ruling"(법제처해석), "tax_tribunal"(조세심판원 결정례),
+            선택 가능 값: "court"(법원판례), "moi_ruling"(행정안전부 유권해석 — **행안부 질의회신,
+            최신까지 계속 수록**, 지방세 해석의 주력), "mole_ruling"(법제처해석), "tax_tribunal"(조세심판원 결정례),
             "audit"(감사원 결정례), "constitutional"(헌법재판소 결정례),
-            "local_gov_ruling"(자치단체 질의회신)
-        view_count: 카테고리별 최대 결과 개수 (기본 20). 사이트가 카테고리당
-            미리보기 몇 건만 내려주는 구조라 그 이상은 확보되지 않을 수 있습니다.
+            "local_gov_ruling"(시·도 세제과 등 자치단체 질의회신 — olta 수록이 2021.1에서 멈춤, 옛 사례용)
+        view_count: 카테고리별 최대 결과 개수 (기본 5, 최대 10). 한 카테고리를 더 깊게(다음 쪽·
+            기간·최신순) 보려면 olta_collection_search를 쓰세요.
         tax_type_filter: 세목명에 이 문자열이 포함된 것만 남김 (예: "취득세", "재산세")
+        sort: "relevance"(정확도순, 기본) | "date_desc"(최신순). 정확도순은 오래된 자료가 위에 올 수 있으니
+            최근 질의회신·결정을 찾을 때는 "date_desc"를 쓰세요(예: categories=["moi_ruling"], sort="date_desc").
+            자치단체 질의회신(local_gov_ruling)은 사이트가 최신순만 지원해 항상 최신순입니다.
 
     Returns:
         카테고리별 총 건수와 결과 목록(제목, 사건번호, 날짜, 세목, 처리결과, 요지).
@@ -488,6 +578,9 @@ def olta_ruling_search(
                     "오류": f"지원하지 않는 categories 값: {unknown} "
                             f"(가능: {ALL_CATEGORY_KEYS})"}
         category_codes = list(categories)
+    if sort not in OLTA_SORT_OPTIONS:
+        return {"status": "INVALID_INPUT",
+                "오류": f"sort는 {list(OLTA_SORT_OPTIONS)} 중 하나여야 합니다"}
 
     return _tool_guard(
         _olta_client.search,
@@ -495,6 +588,7 @@ def olta_ruling_search(
         categories=category_codes,
         view_count=view_count,
         tax_type_filter=tax_type_filter,
+        sort=sort,
     )
 
 
@@ -585,18 +679,19 @@ def olta_collection_search(
     """
     지방세법령정보시스템 특정 카테고리의 전체 목록 검색 (페이지네이션·기간·정렬 지원).
 
-    olta_ruling_search는 카테고리당 미리보기 3건만 반환하지만, 이 도구는 지정한 한 카테고리를
+    olta_ruling_search는 카테고리마다 첫 쪽 몇 건만 주지만, 이 도구는 지정한 한 카테고리를
     페이지 단위(10건씩)로 깊게 탐색할 수 있고 기간 필터와 최신순 정렬도 서버측에서 지원합니다.
-    특정 카테고리에서 많은 결과를 봐야 하거나 "더 보여줘", "2023년 것만" 같은 요청에 사용하세요.
+    특정 카테고리에서 많은 결과를 봐야 하거나 "더 보여줘", "2023년 것만", "최근 결정" 같은 요청에 사용하세요.
 
     Args:
-        keyword: 검색어
+        keyword: 검색어. 비우면 그 카테고리 전체 — sort="date_desc"와 함께 쓰면 최근 등록분 목록
         category: "tax_tribunal"(조세심판원), "audit"(감사원), "constitutional"(헌재),
-            "court"(법원판례), "mole_ruling"(법제처해석), "moi_ruling"(행안부 유권해석) 중 하나
+            "court"(법원판례), "mole_ruling"(법제처해석), "moi_ruling"(행안부 유권해석),
+            "local_gov_ruling"(자치단체 질의회신 — 2021.1까지만 수록) 중 하나. 최근 지방세 질의회신은 moi_ruling
         page: 페이지 번호 (1부터, 페이지당 10건)
         view_count: 반환할 결과 개수 (최대 10)
         date_from / date_to: 검색 기간 YYYYMMDD (서버측 필터)
-        sort: "relevance"(정확도순, 기본) | "date_desc"(최신순)
+        sort: "relevance"(정확도순, 기본) | "date_desc"(최신순). 자치단체 질의회신은 항상 최신순
 
     Returns:
         해당 카테고리의 총 건수, 페이지 번호, 결과 목록
@@ -614,22 +709,38 @@ def olta_collection_search(
 
 
 @mcp.tool()
-def olta_get_detail(category: str, doc_id: str) -> dict:
+def olta_get_detail(category: str, doc_id: str, max_chars: int = 20000, start_char: int = 0) -> dict:
     """
     지방세법령정보시스템 문서의 본문 전문을 조회합니다.
 
     olta_ruling_search / olta_collection_search 결과의 doc_id를 넣으면
-    결정요지·참조조문·처분개요·판단 등 본문 전체를 가져옵니다.
+    결정요지·참조조문·처분개요·판단(유권해석은 질의요지·회신) 등 본문 전체를 가져옵니다.
+    법원판례는 대법원 판결에 1·2심 판결과 전심(심판) 결정까지 함께 실려 길 수 있습니다.
 
     Args:
-        category: "tax_tribunal"(조세심판원 결정례) 또는 "constitutional"(헌법재판소 결정례).
-            법원판례·유권해석 등 다른 카테고리는 아직 본문 조회 미지원 (요지 필드 활용).
-        doc_id: 검색 결과 항목의 doc_id 값
+        category: "tax_tribunal"(조세심판원), "constitutional"(헌재), "court"(법원판례),
+            "audit"(감사원), "mole_ruling"(법제처해석), "moi_ruling"(행안부 유권해석),
+            "local_gov_ruling"(자치단체 질의회신) — 검색 결과가 나온 카테고리 그대로
+        doc_id: 검색 결과 항목의 doc_id 값 (법원판례는 '20002929_60099411'처럼 번호 2개)
+        max_chars: 돌려줄 최대 글자 수 (기본 20000). 잘리면 next_start_char로 이어 읽으세요
+        start_char: 이어 읽기 시작 위치
 
     Returns:
-        found: 성공 여부, url: 원문 페이지 주소, content: 본문 전문 텍스트
+        found: 성공 여부, url: 원문 페이지 주소, content: 본문 텍스트, total_chars, next_start_char
     """
-    return _tool_guard(_olta_client.get_detail, category=category, doc_id=doc_id)
+    def _impl():
+        res = _olta_client.get_detail(category=category, doc_id=doc_id)
+        content = res.get("content")
+        if content:
+            res = dict(res)
+            start = max(int(start_char or 0), 0)
+            limit = max(int(max_chars or 20000), 1000)
+            res["total_chars"] = len(content)
+            res["content"] = content[start:start + limit]
+            if start + limit < len(content):
+                res["next_start_char"] = start + limit
+        return res
+    return _tool_guard(_impl)
 
 
 # ---------------------------------------------------------------------------
@@ -989,9 +1100,10 @@ def verify_citations(doc_nos: Optional[list] = None, search_local_tax: bool = Tr
         as_of_date: 조문 대조 기준일 YYYYMMDD (생략하면 오늘) — 예규·처분 당시 법으로 대조할 때
 
     Returns:
-        요약: {확인, 미확인, 판단불가} 건수
+        요약: {확인, 미확인, 판단불가} 건수 (+ 정비삭제가 있으면 그 건수)
         결과: 문서번호별 판정 —
             "확인"(실존, 문서 메타 포함) / "미확인"(원천에서 못 찾음, 유사문서_후보 포함 가능)
+            / "정비삭제"(실존했지만 국세청 세법해석정비로 삭제된 해석 — 인용 금지, '해석정비'의 유지사례 참고)
             / "판단불가"(원천 접근 실패 — 부존재로 단정 금지)
         미확인이라도 표기 변형·미색인 자료(감사원 국세 결정례, 아주 오래된 예규 등)일 수
         있으니 유사문서_후보와 키워드 재검색으로 확인하세요.
@@ -1033,6 +1145,15 @@ def verify_citations(doc_nos: Optional[list] = None, search_local_tax: bool = Tr
                             "비고": "앞선 검증이 연속 실패해 원천 장애로 보고 중단함"})
             continue
         entry = _verify_one_citation(doc_no, search_local_tax)
+        note = _maint_note(doc_no)
+        if note:
+            entry["해석정비"] = note
+            if "삭제" in note.get("상태", "") and entry.get("판정") in ("미확인", "확인"):
+                import nts_maintenance
+                # 실존했지만 효력이 정리된 해석 — '확인'(그대로 인용 가능)으로도 '미확인'(환각)으로도 두지 않는다
+                entry["판정"] = "정비삭제"
+                entry.setdefault("출처", nts_maintenance.SOURCE)
+                entry["비고"] = "실존했던 해석이지만 국세청 세법해석정비로 삭제됨 — 인용하지 말고 유지사례를 확인"
         if entry.get("판정") == "판단불가":
             consecutive_failures += 1
         else:
@@ -1055,6 +1176,9 @@ def verify_citations(doc_nos: Optional[list] = None, search_local_tax: bool = Tr
         out["안내"] = f"호출당 최대 {_VERIFY_MAX}건 — 뒤의 {skipped}건은 검증되지 않음 (나눠서 재호출)"
     if statute is not None:
         out["조문_인용"] = statute
+    if counts.get("정비삭제"):
+        out["정비_안내"] = ("'정비삭제'는 실존했지만 국세청 세법해석정비로 삭제된 해석입니다 — 의견서·답변에서 "
+                          "빼거나, '해석정비'의 유지사례로 바꿔 인용하세요.")
     if counts["미확인"]:
         out["_guidance"] = (
             "'미확인'은 '존재하지 않음'과 동의어가 아닙니다 — 표기 변형이나 원천 미색인"

@@ -2,7 +2,7 @@
 
 **한국 세법·법령 통합 검색 MCP 서버.** 국세청 국세법령정보시스템(taxlaw.nts.go.kr),
 지방세법령정보시스템(olta.re.kr), 법제처 국가법령정보센터(law.go.kr)를 하나의 커넥터로
-묶어 **도구 22개**로 검색합니다. 심판례·판례·질의회신은 결정문 **전문**(붙임 HWP)까지,
+묶어 **도구 28개**로 검색합니다. 심판례·판례·질의회신은 결정문 **전문**(붙임 HWP)까지,
 법령은 조문·부칙·별표·조문 개정 diff까지 Claude 채팅에서 바로 조회합니다. 조문을 조회하면
 본문과 다르게 적용되는 **부칙 특례를 자동으로 알려 주고**, 답변 글을 넣으면 인용한 문서번호와
 **조문·숫자까지** 원문과 대조합니다. 국세청 시스템에 없는 조세심판원 결정은 국가법령정보센터
@@ -11,8 +11,8 @@
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![MCP](https://img.shields.io/badge/MCP-streamable--http-black)
-![tools](https://img.shields.io/badge/tools-22-brightgreen)
-![status](https://img.shields.io/badge/version-v5.14.1-informational)
+![tools](https://img.shields.io/badge/tools-28-brightgreen)
+![status](https://img.shields.io/badge/version-v5.15.0-informational)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 ```bash
@@ -32,9 +32,9 @@ python server_ext.py          # http://0.0.0.0:8000/mcp (포트는 PORT 환경�
 
 | 영역 | 대상 | 키 필요 |
 |---|---|---|
-| **국세** | 사전답변 · 서면질의 · 질의회신(국세청/기재부/법제처) · 조세심판원 심판청구 · 국세청 심사청구 · 법원 판례 · 기본통칙 · 집행기준(세목별 책자 본문) | 불필요 |
-| **지방세** | 취득세 · 재산세 · 자동차세 · 지방소득세 · 등록면허세 — 조세심판원 결정례 · 감사원 심사결정례 · 헌재 결정례 · 법원판례 · 법제처/행안부 유권해석 | 불필요 |
-| **법령정보** | 대법원·하급심 판례, 법령 연혁 · 특정 시점 조문 · 조문 개정 diff · 부칙(시행일·적용례), 법령해석례, 행정규칙(훈령·예규·고시 — 기본통칙·집행기준은 국세 쪽), 조세조약, 자치법규(조례) | `LAW_API_OC` |
+| **국세** | 사전답변 · 서면질의 · 질의회신(국세청/기재부/법제처) · 조세심판원 심판청구 · 국세청 심사청구 · 법원 판례 · 기본통칙 · 집행기준(세목별 책자 본문) · 세법해석정비 · 고시·훈령 · 납세자보호위원회 심의사례 · 감사원 심사청구 · 고시이자율·세율 요약표 | 불필요 |
+| **지방세** | 취득세 · 재산세 · 자동차세 · 지방소득세 · 등록면허세 — 조세심판원 결정례 · 감사원 심사결정례 · 헌재 결정례 · 법원판례 · 법제처/행안부 유권해석 · 자치단체 질의회신 · 운영예규(기본통칙) · 행안부 고시·시가표준액 자료 | 불필요 |
+| **법령정보** | 대법원·하급심 판례, 법령 연혁 · 특정 시점 조문 · 조문 개정 diff · 부칙(시행일·적용례), 법령해석례, 부처 1차 해석(행안부·관세청 등), 행정규칙(훈령·예규·고시 — 기본통칙·집행기준은 국세 쪽), 조세조약, 자치법규(조례) | `LAW_API_OC` |
 
 - **키 없이** `python server.py` → 국세·지방세 도구 **9개**가 바로 동작합니다.
 - **법령정보 12개**를 더 쓰려면 `server_ext.py`로 실행하고 `LAW_API_OC`를 설정하세요.
@@ -42,9 +42,9 @@ python server_ext.py          # http://0.0.0.0:8000/mcp (포트는 PORT 환경�
   IP에서만** 동작하므로 서버 공인 IP를 사전 등록해야 합니다. 미설정 시 법령정보 도구만
   `AUTH_ERROR`를 반환하고 나머지 9개는 정상 동작합니다.
 
-## 제공 도구 (22개)
+## 제공 도구 (28개)
 
-실제 운영 서버는 `server_ext.py`로 구동되어 22개가 모두 열려 있습니다.
+실제 운영 서버는 `server_ext.py`로 구동되어 28개가 모두 열려 있습니다.
 모든 응답에는 `status` 필드가 포함됩니다 — `OK` / `NOT_FOUND`(결과 없음, **부존재 판단 가능**)
 / `UPSTREAM_ERROR`·`PARSE_ERROR`(원천 접근·해석 실패, **부존재 단정 금지**) / `AUTH_ERROR` /
 `INVALID_INPUT`. 파라미터 상세는 [도구 파라미터 참고](#도구-파라미터-참고)에 있습니다.
@@ -57,9 +57,9 @@ python server_ext.py          # http://0.0.0.0:8000/mcp (포트는 PORT 환경�
 | `nts_ruling_get_by_doc_no` | 국세 문서 사건번호로 직접 조회 (요지·스니펫). 조세심판원 결정(조심·국심)이 국세청에 없으면 국가법령정보센터에서 다시 찾음 (v5.10) |
 | `nts_ruling_get_full_text` | **결정문·판결문 전문 조회** — 붙임 HWP를 받아 본문 텍스트로 반환 (v5.5). 조세심판원 결정이 국세청에 없거나 붙임이 없으면 국가법령정보센터 전문으로 대신 (v5.10) |
 | `nts_enforcement_standard` | **집행기준 본문** — 번호로 한 건 전문, 조문 단위 목록. 국세청 전자도서관의 세목별 집행기준 책자(PDF)를 서버가 받아 쪼개 둔 것 (v5.9) |
-| `olta_ruling_search` | 지방세 통합검색 (전체 카테고리 미리보기, 카테고리당 3건) |
+| `olta_ruling_search` | 지방세 통합검색 — 7개 카테고리(자치단체 질의회신 포함)를 한 번에, 카테고리당 최대 10건, 정확도순/최신순 (v5.15: robots가 막는 통합검색 대신 카테고리별 목록 화면) |
 | `olta_collection_search` | 지방세 특정 카테고리 깊은 탐색 — 페이지네이션·기간·최신순 정렬 (서버측) |
-| `olta_get_detail` | 지방세 문서 본문 전문 조회 (조세심판원·헌재 지원) |
+| `olta_get_detail` | 지방세 문서 본문 전문 조회 — 7개 카테고리 모두 (v5.15) |
 | `nts_and_olta_precedent_search` | 국세+지방세 조세심판원 계열을 한 번에, 중복 제거해서 검색 — 국가법령정보센터 조세심판원 결정도 함께 (`law_tax_tribunal`, v5.11) |
 | `verify_citations` | 인용된 문서번호(국세·지방세) 실존 여부 일괄 검증 — 인용 환각 방지 (v5.4). 조세심판원 결정은 국가법령정보센터도 확인 (v5.10). **답변 글(`text`)을 그대로 넣으면 법령 조문 인용의 실존·삭제·숫자까지 대조** — 숫자가 본문에 없으면 부칙 특례에서도 찾음 (v5.13) |
 
@@ -80,6 +80,17 @@ python server_ext.py          # http://0.0.0.0:8000/mcp (포트는 PORT 환경�
 | `admin_rule_search` | 행정규칙(훈령·예규·고시 — 조사사무처리규정·외국환거래규정 등) 검색/본문 조회. 기본통칙·집행기준은 법제처 DB에 없어 `nts_ruling_search`로 |
 | `treaty_search` | 조약(조세조약) 검색/본문 조회 — 원문·발효일 확인 |
 | `ordinance_search` | 자치법규(조례·규칙 — 지방세 탄력세율·감면조례 등) 검색/본문 조회, 지자체 필터 |
+
+### 추가 수집원 6개 (v5.15, `server_more.py` — `server_ext.py`에서 함께 등록)
+
+| 도구 | 용도 |
+|---|---|
+| `nts_interpretation_changes` | **국세청 세법해석정비** — 정비로 삭제된 옛 해석과 대신 남긴 해석(유지사례) 약 1,000건. 같은 목록으로 국세 검색·조회·인용 검증 결과에 `해석정비` 표시를 붙이고, 정비로 삭제돼 국세청에서 사라진 문서는 `verify_citations`에서 `정비삭제`로 판정 |
+| `nts_notice_search` | **국세청 고시·훈령** — 경비율·기준시가·이자율 고시 등 약 350건의 목록·발령 연혁·본문. 본문이 붙임뿐인 고시(경비율)는 붙임 글자까지 |
+| `nts_special_case_search` | **납세자보호위원회 심의사례**(약 170건)·**감사원 심사청구 결정**(약 3,100건) 검색과 붙임(HWP·PDF) 전문 |
+| `nts_tax_summary_table` | 국세청 세목별 요약정보 표 — 고시이자율(당좌대출·금전무상대출·환급가산금 등)·세율·가산세 39종 |
+| `olta_reference` | **지방세 운영예규(기본통칙)** 약 670개(법·조·예규번호·검색어로) + olta 게시판(훈령·예규·고시, 시가표준액, 입법예고, 별표서식, 참고자료)과 첨부 글자(HWP·HWPX·PDF·압축 안 문서) |
+| `ministry_interpretation_search` | **부처 1차 해석**(국가법령정보센터 공식 API) — 행정안전부 지방세 해석 약 3,300건, 관세청 약 500건, 국토부·고용부 등 |
 
 ## 사용 예시
 
@@ -124,7 +135,7 @@ Claude 채팅에서 자연어로 물어보면 됩니다.
 pip install -r requirements.txt
 
 python server.py         # 기본 9개 (국세·지방세·집행기준·인용검증) — 키 불필요
-python server_ext.py     # 22개 (기본 9개 + 법제처 12개 + 보관소 1개) — LAW_API_OC 필요
+python server_ext.py     # 28개 (기본 9개 + 법제처 12개 + 보관소 1개 + 추가 수집원 6개) — LAW_API_OC 필요
 ```
 
 기본적으로 `http://0.0.0.0:8000/mcp` 에서 streamable-http 방식으로 서비스됩니다.
@@ -166,7 +177,7 @@ PORT=8765 python server_ext.py
 ### 서버컴퓨터 상시 구동 + Tailscale Funnel (현재 운영 방식, 2026-08~)
 
 Railway 크레딧 소진으로 서버가 다운된 뒤(2026-08-08), 자체 서버컴퓨터에서 상시 구동하는
-방식으로 전환했습니다. 22개 도구(`server_ext.py`)가 이 방식으로 운영됩니다.
+방식으로 전환했습니다. 28개 도구(`server_ext.py`)가 이 방식으로 운영됩니다.
 
 1. 서버컴퓨터 관리자 PowerShell에서 `setup.ps1` 1회 실행 — GitHub에서 소스를 받아
    의존성을 설치하고, Windows 작업 스케줄러에 `nts-tax-mcp`(부팅 시 SYSTEM 권한 자동 실행)를
@@ -316,8 +327,11 @@ nts-tax-mcp/
 ├── mcp_compat.py                # mcp SDK 1.x(FastMCP)·2.x(MCPServer) 양쪽에서 돌게 하는 얇은 층 (v5.14)
 ├── server_settings.py           # 재시작 없이 바꾸는 서버 설정 — 부칙 특례 자동 확인 on/off (v5.14.1)
 ├── law_extras.py                # 부칙 특례 자동 표시·조문 인용 검증·별표·서식 (v5.13)
-├── server_ext.py                # 확장 진입점 — server.py 9개 + 법제처 12개 + 보관소 1개 = 22개 도구
+├── server_ext.py                # 확장 진입점 — server.py 9개 + 법제처 12개 + 보관소 1개 + server_more.py 6개 = 28개 도구
 ├── nts_tax_ruling_search.py     # 국세: taxlaw.nts.go.kr 검색 클라이언트
+├── server_more.py               # 추가 수집원 도구 6개 — 해석정비·고시훈령·납보위·감사원·요약표·운영예규·부처 해석 (v5.15)
+├── extra_sources.py             # server_more.py의 파싱 — 국세청 고시·납보위·감사원, olta 운영예규·게시판, HWPX·HWPML 글자 (v5.15)
+├── nts_maintenance.py           # 국세청 세법해석정비 색인 — 하루 한 번 받아 검색·조회·인용 검증에 표시 (v5.15)
 ├── nts_enforcement.py           # 국세: 세목별 집행기준 책자(PDF) 받기·쪼개기·조회 + 주기 확인 (v5.9)
 ├── olta_tax_ruling_search.py    # 지방세: olta.re.kr 검색 클라이언트
 ├── law_go_kr.py                 # 법령정보: law.go.kr Open API 클라이언트 (판례/법령/해석례/행정규칙/조약/자치법규)
@@ -347,7 +361,8 @@ nts-tax-mcp/
 ├── run_server.bat               # 확장판(server_ext.py) 상시 구동용 — 작업 스케줄러가 부팅 시 실행
 ├── local_env.bat                # (커밋 안 됨) LAW_API_OC 등 개인 식별정보 — .gitignore 처리, 서버컴퓨터에서 직접 생성
 ├── local_tokens.json            # (커밋 안 됨) auth_gate.py가 발급한 접근 토큰
-└── data/enforcement.json        # (커밋 안 됨) 서버가 받아 쪼갠 집행기준 본문 — nts_enforcement.py가 만든다
+├── data/enforcement.json        # (커밋 안 됨) 서버가 받아 쪼갠 집행기준 본문 — nts_enforcement.py가 만든다
+└── data/nts_interpretation_maintenance.json  # (커밋 안 됨) 세법해석정비 목록 — nts_maintenance.py가 만든다
 ```
 
 ## 도구 파라미터 참고
@@ -361,8 +376,9 @@ nts-tax-mcp/
 | `statute_types` | `statute` 안에서 이 종류만 받기 (v5.9): `법령`·`기본통칙`·`집행기준`·`훈령`·`고시`·`조세조약` 중 하나 이상. 서버측 필터라 `total_count`도 그 종류 기준. 주면 `collections`를 생략해도 `statute`만 검색하고, 다른 컬렉션과 함께 주면 `statute`만 따로 한 번 더 요청한다. 집행기준 본문은 국세청 검색 응답에 없어 서버의 집행기준 책자 보관소에서 채운다(`source_book`에 판, 1,000자 상한 — 전문은 `nts_enforcement_standard`) |
 | `page` | 페이지 번호 (1부터 시작) |
 | `view_count` | 컬렉션별로 가져올 결과 개수 (**기본 5**, v5.5에서 20→5). 컬렉션 7개에 곱해지므로 20이면 최대 140건 |
-| `date_from` / `date_to` | 검색 기간 (YYYYMMDD) |
-| `sort` | `relevance`(정확도순, 기본) / `date_desc`(최신순) / `date_asc`(오래된순) |
+| `date_from` / `date_to` | 검색 기간 (YYYYMMDD) — 국세청 서버가 거르므로 `total_count`도 기간 기준 (v5.15) |
+| `date_base` | 기간 기준 (v5.15): `decision`(생산·결정일, 기본) / `registered`(국세청 시스템 등록일). **최근 새로 올라온 예규·판례**는 `date_base="registered"`, `sort="registered_desc"`, `date_from`(예: 한 달 전)으로 — 예전 해석이라도 최근 등록된 것까지 잡힘 |
+| `sort` | `relevance`(정확도순, 기본) / `date_desc`(최신순) / `date_asc`(오래된순) / `registered_desc`(등록일 최신순, v5.15) |
 | `tax_type_filter` | 세목명에 이 문자열이 포함된 것만 남김 (예: "양도소득세") |
 | `include_full_text` | **기본 `false`** (v5.5에서 뒤집음). `true`로 줘도 얻는 건 전문이 아니라 검색어 주변 500~900자 스니펫이다 — 전문은 `nts_ruling_get_full_text`로 조회 |
 
@@ -466,8 +482,12 @@ nts-tax-mcp/
 |---|---|
 | `keyword` | 검색어 (필수) |
 | `categories` | 검색 범위 제한. 생략시 전체.<br>`court`(법원판례), `moi_ruling`(행안부 유권해석), `mole_ruling`(법제처해석), `tax_tribunal`(조세심판원 결정례), `audit`(감사원 결정례), `constitutional`(헌법재판소 결정례), `local_gov_ruling`(자치단체 질의회신) |
-| `view_count` | 카테고리별 최대 결과 개수 (기본 20). 사이트 구조상 카테고리당 미리보기 몇 건까지만 확보 가능 |
+| `view_count` | 카테고리별 최대 결과 개수 (기본 5, 최대 10 — 목록 화면 한 쪽) |
 | `tax_type_filter` | 세목명에 이 문자열이 포함된 것만 남김 (예: "취득세", "재산세") |
+| `sort` | `relevance`(정확도순, 기본) / `date_desc`(최신순). 정확도순은 옛 자료가 위에 올 수 있어, 최근 질의회신·결정은 `date_desc`로 찾으세요 (예: `categories=["moi_ruling"]`). 자치단체 질의회신은 항상 최신순 (v5.15) |
+
+v5.15부터 robots.txt가 막는 통합검색(`/search/`) 대신 카테고리별 목록 화면을 동시에 부릅니다. 한 카테고리가 실패하면
+그 카테고리만 `PARSE_ERROR`/`UPSTREAM_ERROR`로 표시하고 나머지 결과는 그대로 줍니다. 항목의 `doc_id`로 `olta_get_detail`.
 
 ### `nts_and_olta_precedent_search` (국세+지방세 통합, 중복제거)
 
@@ -484,8 +504,8 @@ nts-tax-mcp/
 
 | 파라미터 | 설명 |
 |---|---|
-| `keyword` | 검색어 (필수) |
-| `category` | 카테고리 1개 지정 (필수): `tax_tribunal`, `audit`, `constitutional`, `court`, `mole_ruling`, `moi_ruling` |
+| `keyword` | 검색어 — 비우고 `sort="date_desc"`면 그 카테고리의 최근 자료 (v5.15) |
+| `category` | 카테고리 1개 지정 (필수): `tax_tribunal`, `audit`, `constitutional`, `court`, `mole_ruling`, `moi_ruling`, `local_gov_ruling`(자치단체 질의회신, v5.15) |
 | `page` | 페이지 번호 (1부터, 페이지당 10건 서버 고정) |
 | `view_count` | 반환 개수 (최대 10) |
 | `date_from` / `date_to` | 검색 기간 YYYYMMDD (**서버측 필터**) |
@@ -495,10 +515,26 @@ nts-tax-mcp/
 
 | 파라미터 | 설명 |
 |---|---|
-| `category` | `tax_tribunal`(조세심판원) 또는 `constitutional`(헌법재판소) |
-| `doc_id` | 검색 결과 항목의 `doc_id` 값 |
+| `category` | 7개 카테고리 모두 (v5.15) — `tax_tribunal`·`constitutional`·`court`·`audit`·`moi_ruling`·`mole_ruling`·`local_gov_ruling` |
+| `doc_id` | 검색 결과 항목의 `doc_id` 값 (법원판례는 `관계번호_문서번호` 형태 그대로) |
+| `max_chars` / `start_char` | 본문 길이 상한(기본 20000)과 이어 읽기 위치 — 응답의 `next_start_char` (v5.15) |
 
 결정요지·참조조문·처분개요·판단 등 본문 전문 텍스트를 반환합니다.
+
+### 추가 수집원 도구 (v5.15, `server_more.py`)
+
+| 도구 | 주요 파라미터 |
+|---|---|
+| `nts_interpretation_changes` | `keyword`(공백 AND), `doc_no`(삭제됐는지/유지사례인지), `tax`, `status`(`완료`/`예정`), `page`, `view_count`(최대 50) |
+| `nts_notice_search` | `keyword`, `kind`(`고시`/`훈령`), `notice_id`(→ 연혁·본문), `version_id`(과거 발령본), `include_attachment`, `max_chars`, `start_char` |
+| `nts_special_case_search` | `source`(`납보위`/`감사원`), `keyword`, `case_no`(예: `2024심사49`), `tax`, `date_from`/`date_to`, `file_id`(→ 전문), `max_chars`, `start_char` |
+| `nts_tax_summary_table` | `code`(예: `0107` 당좌대출 이자율) — 생략하면 목록, `keyword`로 목록 좁히기 |
+| `olta_reference` | `kind`(`운영예규`/`훈령예규고시`/`시가표준액`/`입법예고`/`별표서식`/`참고자료`). 운영예규는 `law`·`article`(예: `제6조`)·`rule_no`(예: `6-1`)·`keyword`, 게시판은 `keyword`·`page`·`article_id`(→ 본문·첨부 목록)·`attachment_no`(→ 첨부 글자) |
+| `ministry_interpretation_search` | `org`(`행정안전부`(`행안부`·`지방세`)·`관세청`·`국토교통부`·`고용노동부` 등), `keyword`, `serial`(→ 질의요지·회답·이유·관련법령), `body_search`, `date_from`/`date_to`, `sort`, `page`, `display` |
+
+- 국세청 응답에 섞여 오는 담당자 이름·전화는 싣지 않습니다(부서명만).
+- `nts_tax_summary_table`은 국세청이 손으로 고치는 안내 표라 최근 개정이 늦을 수 있습니다 — 근거 조문을 `law_article_as_of`로 대조하세요.
+- 부처 해석 중 재정경제부·국세청 것은 법제처 API에 본문이 없어 목록만 주고, 본문은 `nts_ruling_get_full_text`로 봅니다.
 
 ### `court_case_search` (법제처 판례, `server_ext.py`)
 
@@ -782,31 +818,32 @@ v5.8부터 `원문` 앞에 섞이던 조문번호·시행일자·`000000`·`N` �
 
 - **NTS 세목 필터**: 정확한 세목명(양도소득세 등 14종, `DATA_SOURCES.md` 코드표 참고)을 주면
   서버측 필터가 적용되고, 그 외 문자열은 클라이언트단 후처리로 동작합니다.
-- **NTS 기간 필터**: 통합검색 API에 기간 파라미터가 존재하지 않음이 확인되어(실측),
-  `date_from/date_to`는 클라이언트단 필터로 처리됩니다. 최신순 정렬(`sort=date_desc`)과
-  함께 쓰면 더 안정적입니다.
-- **감사원 심사청구(국세)**: 이 서버의 범위에 포함되지 않습니다. (지방세 감사원 결정례는
-  `olta_ruling_search` / `olta_collection_search`로 커버됩니다.)
+- **NTS 기간 필터**: v5.15부터 국세청 서버에 기간을 넘깁니다(`bltnStrtDtm`/`bltnEndDtm`) — 예전에는 기간 파라미터를
+  찾지 못해 받아 온 결과를 걸러냈고, `total_count`가 기간과 무관했습니다.
+- **감사원 심사청구(국세)**: v5.15부터 `nts_special_case_search(source="감사원")`로 국세청 수록분(약 3,100건)을 봅니다.
+  지방세 감사원 결정례는 `olta_ruling_search` / `olta_collection_search`(category=`audit`).
 - **집행기준 본문은 책자판 기준**: `nts_enforcement_standard`와 검색 결과의 집행기준 본문은 국세청 전자도서관
   책자(현재 2024.10.31판)에서 뽑은 것이라 책자 발간 뒤의 법령 개정은 반영돼 있지 않고, 표·계산식은 줄 구조가
   무너져 붙어 나옵니다. 서버 첫 기동 때 `data/enforcement.json`이 없으면 받는 동안(약 90초) `UPSTREAM_ERROR`입니다.
 - **`nts_ruling_get_by_doc_no`**: 전용 상세조회 API가 확인되지 않아, 문서번호를 검색어로
   활용하는 방식으로 구현되어 있습니다.
 - **OLTA HTML 파싱**: olta.re.kr은 HTML로 응답하는 구조라 BeautifulSoup으로 파싱합니다.
-  사이트 화면 구조가 바뀌면(클래스명 `p.se_title`, `ul.search_out` 등) 파싱이 깨질 수 있습니다.
-- **`olta_ruling_search`(통합검색)는 카테고리당 미리보기 3건**만 반환됩니다. 더 많은 결과가
-  필요하면 `olta_collection_search`(페이지당 10건, 페이지네이션·기간·정렬 지원)를 사용하세요.
-- **`olta_get_detail` 본문 조회**는 조세심판원·헌법재판소만 지원합니다. 법원판례는 상세 URL이
-  인자 2개를 요구하는 구조라 미지원이며, 유권해석류는 요지(summary)로 갈음합니다.
-- **자치단체 질의회신**: olta.re.kr 내부 코드표에는 존재하지만 통합검색 결과 화면에
-  노출되지 않아 현재 검색 불가입니다.
+  사이트 화면 구조가 바뀌면(`p.count`, `ul.search_out`, 게시판 `table.basic_table` 등) 파싱이 깨질 수 있고,
+  그때는 `PARSE_ERROR`가 납니다. robots.txt가 막는 경로(`/search/` 등)는 부르지 않습니다(v5.15).
+- **지방세 질의회신**: 최근 질의회신은 행정안전부 유권해석(`moi_ruling`, 약 3,400건 — 2026-10 회신까지 수록)에 있습니다.
+  시·도 세제과 등이 회신한 **자치단체 질의회신**(`local_gov_ruling`, v5.15에서 새로 검색)은 olta 수록이 2021-01에서 멈춰 옛 사례용입니다
+  (2026-12-08 확인). 행안부 해석은 `ministry_interpretation_search(org="행정안전부")`(법제처 API)로도 교차 확인할 수 있습니다.
+  `olta_ruling_search` 기본값은 정확도순이라 2016·2021년 회신이 맨 위에 오기도 합니다 — 최근 회신은 `sort="date_desc"`로 찾으세요.
+- **지방세 운영예규·olta 게시판**: 화면에 개정일이 없어 최신 반영 여부를 알 수 없습니다. 입법예고 게시판은 2025-11 이후
+  등록이 없습니다.
 - **중복 제거**: 국세/지방세 조세심판원 사건번호 체계가 달라 실제 중복은 발생하지 않음을
   실측으로 확인했으며, `nts_and_olta_precedent_search`의 정규화 기반 중복 제거는 안전장치입니다.
 
 ## 변경 이력
 
 버전별 상세 변경 내용은 [CHANGELOG.md](CHANGELOG.md)를 참고하세요.
-최신은 **v5.14.1** (2026-11-29) — 부칙 특례 자동 확인을 서버 전체에서 켜고 끄는 스위치(재시작 불필요).
+최신은 **v5.15.0** (2026-12-08) — 지방세 검색을 robots 허용 경로로 이전(7개 카테고리·전 카테고리 본문) · 세법해석정비 표시 · 국세 기간·등록일 서버 필터 · 고시·훈령·납보위·감사원·요약표·운영예규·부처 해석 도구 6개.
+그 전 **v5.14.1** (2026-11-29) — 부칙 특례 자동 확인을 서버 전체에서 켜고 끄는 스위치(재시작 불필요).
 그 전 **v5.14** (2026-11-29) — mcp 파이썬 SDK 2.x(2.3.0)로 이전 · 동기 도구가 서버를 막지 않음 · setup.ps1이 requirements를 덮어쓰던 문제.
 그 전 **v5.13** (2026-11-29) — 법제처 공식 MCP와 비교해 보완: 부칙 특례 자동 표시 · 조문 인용·숫자 검증 · 별표·서식 · 판례 참조법령 검색.
 그 전 **v5.12** (2026-11-27) — 하급심 판결 보관소(`court_case_archive_search`, 법제처 하급심 약 10만 건 + 법원 주요판결 게시판).

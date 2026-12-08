@@ -103,7 +103,12 @@ SORT_OPTIONS = {
     "relevance": "SCORE/DESC",
     "date_desc": "DCM_RGT_DTM/DESC",
     "date_asc": "DCM_RGT_DTM/ASC",
+    "registered_desc": "FRS_RGT_DTM/DESC",  # 국세청 등록일 최신순 — 새로 올라온 해석을 볼 때
 }
+
+# 기간 기준 (검색화면 schDtBase 라디오 실측 2026-12-08): 생산·결정일 / 국세청 시스템 등록일.
+# 등록일 기준이면 예전 해석이라도 최근에 올라온 것이 걸린다 ('새로 올라온 예규' 확인용)
+DATE_BASES = {"decision": "DCM_RGT_DTM", "registered": "FRS_RGT_DTM"}
 
 # 세목 코드표 (검색화면 select[name=tlawClCd] 실측)
 TAX_TYPE_CODES = {
@@ -225,12 +230,13 @@ def _fill_non_ruling_fields(item: dict, it: dict, coll: Optional[str]) -> None:
 
 def build_search_params(keyword: str, collections: list, start_count: int = 1, view_count: int = 20,
                         sort: str = "relevance", tax_codes=(), date_base: str = "DCM_RGT_DTM",
-                        main_ids=()) -> dict:
-    """통합검색(ASEISA001MR01) paramData. collections는 원본 컬렉션 코드(statute·formerLibrary 등)."""
-    # 주의: bltnStrtDtm/bltnEndDtm 등 기간 관련 서버 파라미터는 실제 UI에 대응하는
-    # 필드를 확인하지 못해 의도적으로 제외했습니다 (잘못된 값 전송시 검색 자체가
-    # 0건으로 깨지는 문제가 있었습니다). 기간 필터는 search()에서 클라이언트단으로 처리합니다.
-    return {
+                        main_ids=(), date_from: Optional[str] = None, date_to: Optional[str] = None) -> dict:
+    """통합검색(ASEISA001MR01) paramData. collections는 원본 컬렉션 코드(statute·formerLibrary 등).
+
+    기간: 검색화면 스크립트(2026-12-08 실측)는 bltnStrtDtm=YYYYMMDD+'000000', bltnEndDtm=YYYYMMDD+'999999'를
+    schDtBase(DCM_RGT_DTM 생산일 / FRS_RGT_DTM 등록일)와 함께 보낸다 — 이 형식이면 서버가 기간을 걸러
+    total_count도 기간 기준이 된다 (예전에 0건으로 깨졌던 건 형식이 달랐던 것)."""
+    p = {
         "schVcb": keyword,
         "startCount": start_count,
         "collection": ",".join(collections),
@@ -249,6 +255,23 @@ def build_search_params(keyword: str, collections: list, start_count: int = 1, v
         "mainIdCtl": list(main_ids),
         "useSynonymYn": "N",
     }
+    if date_from:
+        p["bltnStrtDtm"] = f"{date_from}000000"
+    if date_to:
+        p["bltnEndDtm"] = f"{date_to}999999"
+    return p
+
+
+def _pdf_text(content: bytes) -> str:
+    """PDF 글자층을 쪽 순서대로 뽑는다 (pypdf). 실패하면 HwpExtractError로 알려 형식 오류와 같게 처리."""
+    import io
+    from hwp_text import HwpExtractError
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(content))
+        return "\n".join((p.extract_text() or "").strip() for p in reader.pages).strip()
+    except Exception as e:  # noqa: BLE001
+        raise HwpExtractError(f"PDF 글자 추출 실패: {type(e).__name__}: {e}") from e
 
 
 class NtsParseError(Exception):
@@ -334,6 +357,39 @@ class NtsTaxLawClient:
             raw = _do_request()
             return raw
 
+    def action(self, action_id: str, param_data: dict, referer: str = SEARCH_ENTRY_URL,
+               timeout: Optional[int] = None):
+        """action.do의 조회(R) 액션 하나를 부르고 data[action_id]를 돌려준다 (v5.15).
+        세법해석정비(ASIQTF001MR01)·고시훈령(ASISTF001MR01)·납보위 사례(ASIPRC019MR02) 등 메뉴마다
+        actionId만 다르고 호출 규격은 같다 — 쿠키 없이 호출 가능(2026-12-08 실측). 쓰기 액션(…C/U/D)은 부르지 않는다."""
+        if not re.fullmatch(r"A[A-Z]{2,5}\d{3}[MP]R\d{2}", action_id):
+            raise ValueError(f"조회(R) 액션만 부를 수 있습니다: {action_id}")
+
+        def _do():
+            self._throttle()
+            resp = self.session.post(
+                ACTION_URL,
+                data={"actionId": action_id, "paramData": json.dumps(param_data, ensure_ascii=False)},
+                headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                         "X-Requested-With": "XMLHttpRequest", "Referer": referer},
+                verify=self.verify_ssl, timeout=timeout or self.timeout,
+            )
+            resp.raise_for_status()
+            raw = resp.json()
+            if raw.get("status") != "SUCCESS" or action_id not in (raw.get("data") or {}):
+                raise NtsParseError(f"{action_id} 응답 구조가 예상과 다름: status={raw.get('status')} "
+                                    f"message={str(raw.get('message'))[:120]}")
+            return raw["data"][action_id]
+
+        try:
+            return _do()
+        except (ValueError, requests.exceptions.RequestException) as e:  # JSONDecodeError는 ValueError
+            if isinstance(e, NtsParseError):
+                raise
+            logger.warning("%s 요청 실패, 세션 재접속 후 재시도합니다: %s", action_id, e)
+            self._bootstrap(force=True)
+            return _do()
+
     def search(
         self,
         keyword: str,
@@ -357,14 +413,11 @@ class NtsTaxLawClient:
             collections: COLLECTIONS 값 리스트 중 원하는 것만 선택 (기본값: 전체)
             page: 페이지 번호 (1부터 시작)
             view_count: 컬렉션별로 가져올 결과 개수
-            date_from / date_to: 검색 기간 (YYYYMMDD).
-                주의: taxlaw.nts.go.kr 통합검색 화면에는 기간 필터 UI 자체가 없어,
-                서버 API에 기간 조건을 직접 전달하는 공식 파라미터를 확인하지 못했습니다.
-                따라서 이 값은 서버에 전달되지 않고, 검색 결과를 받아온 뒤
-                각 항목의 date(YYYYMMDD) 필드를 기준으로 클라이언트단에서 걸러냅니다.
-                (참고: 이 방식은 결과 목록은 정확히 필터링하지만, total_count는
-                전체 건수를 그대로 보여줍니다 — 필터링 전 서버 응답 기준입니다.)
-            sort: "relevance"(정확도순, 기본) | "date_desc"(최신순) | "date_asc"(오래된순)
+            date_from / date_to: 검색 기간 (YYYYMMDD). 서버에 bltnStrtDtm/bltnEndDtm으로 전달해 서버가
+                걸러낸다 (total_count도 기간 기준). date_base가 생산일이면 항목 date로 한 번 더 확인한다.
+            date_base: 기간 기준 — "decision"(생산·결정일, 기본) | "registered"(국세청 등록일) 또는 원본 코드
+                (DCM_RGT_DTM·FRS_RGT_DTM). 등록일 기준이면 '최근에 새로 올라온 해석'을 찾는다.
+            sort: "relevance"(정확도순, 기본) | "date_desc"(최신순) | "date_asc"(오래된순) | "registered_desc"(등록일 최신순)
             tax_type_filter: 결과의 세목명(tax_type)에 이 문자열이 포함된 것만 남김
             include_full_text: False면 본문 전문(content, detail_content)을 생략하고 요약만 반환
             use_cache: True면 동일 조건 검색을 짧은 시간 내 재호출시 캐시된 결과를 반환
@@ -388,12 +441,18 @@ class NtsTaxLawClient:
         if sort not in SORT_OPTIONS:
             raise ValueError(f"sort는 {list(SORT_OPTIONS.keys())} 중 하나여야 합니다")
 
-        start_count = (page - 1) * view_count + 1
+        date_base = DATE_BASES.get(date_base, date_base)
+        if date_base not in DATE_BASES.values():
+            raise ValueError(f"date_base는 {list(DATE_BASES)} 중 하나여야 합니다")
+        # '2026-11-01'·'2026.11.01'도 받는다 — 서버에는 숫자 8자리만 보낸다
+        date_from, date_to = (re.sub(r"\D", "", str(d)) if d else None for d in (date_from, date_to))
+        for d in (date_from, date_to):
+            if d and len(d) != 8:
+                raise ValueError(f"날짜는 YYYYMMDD 8자리로 주세요 (받은 값: {d})")
 
-        # 날짜 필터가 있으면 필터링 후 개수가 너무 적어지지 않도록 내부적으로 더 많이 가져옵니다.
+        start_count = (page - 1) * view_count + 1
+        # 기간은 서버가 거른다 (v5.15) — 예전처럼 더 받아 와서 걸러낼 필요가 없다
         fetch_view_count = view_count
-        if date_from or date_to:
-            fetch_view_count = min(max(view_count * 5, 50), 200)
 
         cache_key = None
         if use_cache:
@@ -401,7 +460,7 @@ class NtsTaxLawClient:
                 keyword=keyword, collections=collections, page=page,
                 view_count=view_count, date_from=date_from, date_to=date_to,
                 sort=sort, tax_type_filter=tax_type_filter,
-                include_full_text=include_full_text, statute_types=statute_types,
+                include_full_text=include_full_text, statute_types=statute_types, date_base=date_base,
             )
             cached = self._cache.get(cache_key)
             if cached and (time.time() - cached[0]) < self._cache_ttl:
@@ -419,7 +478,8 @@ class NtsTaxLawClient:
 
         def _param_data(colls, mids):
             return build_search_params(keyword, colls, start_count=start_count, view_count=fetch_view_count,
-                                       sort=sort, tax_codes=server_tax_codes, date_base=date_base, main_ids=mids)
+                                       sort=sort, tax_codes=server_tax_codes, date_base=date_base, main_ids=mids,
+                                       date_from=date_from, date_to=date_to)
 
         if main_ids:
             # mainIdCtl은 요청 전체에 걸린다 — 다른 컬렉션은 필터 없이 따로 요청해 합친다
@@ -441,13 +501,10 @@ class NtsTaxLawClient:
         if client_tax_filter:
             result = self._apply_tax_type_filter(result, client_tax_filter)
 
-        if date_from or date_to:
+        if (date_from or date_to) and date_base == "DCM_RGT_DTM":
+            # 서버가 이미 걸렀다 — 항목 date(생산일)로 한 번 더 확인하는 안전망 (등록일 기준이면 항목에
+            # 등록일이 없어 이 확인을 하지 않는다)
             result = self._apply_date_filter(result, date_from, date_to)
-            # 내부적으로 더 가져온 결과를 다시 요청한 view_count 만큼으로 잘라냅니다.
-            for coll_name, coll_data in result.items():
-                if coll_name == "_guidance" or not isinstance(coll_data, dict):
-                    continue
-                coll_data["items"] = coll_data.get("items", [])[:view_count]
 
         self._fill_enforcement(result)
         result = self._attach_guidance(result, keyword)
@@ -608,7 +665,12 @@ class NtsTaxLawClient:
             content = self.download_attachment(uri)
             info["bytes"] = len(content)
             try:
-                txt = extract_text(content)
+                if content[:5] == b"%PDF-":
+                    # v5.15: 감사원 심사결정 등 PDF 붙임 — 글자층이 있는 PDF만 (스캔본은 빈 글자)
+                    txt = _pdf_text(content)
+                    info["ext"] = "pdf"
+                else:
+                    txt = extract_text(content)
                 info["추출자수"] = len(txt)
                 if txt.strip():
                     texts.append(txt)

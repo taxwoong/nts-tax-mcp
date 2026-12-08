@@ -82,23 +82,53 @@ def test_nts_parse_broken_structure_raises():
 # ---------------------------------------------------------------------------
 
 def test_olta_parse_search():
+    """예전 통합검색 화면 파서(서비스 경로에서는 안 씀 — 회귀 확인용으로만 남김)."""
     from olta_tax_ruling_search import OltaTaxLawClient
     result = OltaTaxLawClient._parse(read_gz("olta_search.html.gz"))
     assert "tax_tribunal" in result, f"조세심판원 카테고리 누락: {list(result)}"
-    assert len(result) >= 3, f"카테고리 수 이상: {list(result)}"
-    data = result["tax_tribunal"]
-    assert data["total_count"] > 0
-    item = data["items"][0]
-    assert item.get("doc_no"), f"사건번호 누락: {item}"
-    assert item.get("date") and re.match(r"^\d{8}$", item["date"]), f"날짜 정규화 실패: {item}"
-    assert item.get("doc_id") and item["doc_id"].isdigit(), f"doc_id 추출 실패: {item}"
+    item = result["tax_tribunal"]["items"][0]
+    assert item.get("doc_no") and item.get("doc_id", "").isdigit(), item
 
 
-def test_olta_parse_empty_returns_nothing():
-    """0건 페이지는 빈 dict — search()의 카나리 판별이 이 동작을 전제로 한다."""
+def test_olta_parse_list_pages():
+    """v5.15 목록 화면(/explainInfo/*List.do) 파서 — robots 금지 경로(/search/) 대신 쓰는 경로."""
     from olta_tax_ruling_search import OltaTaxLawClient
-    result = OltaTaxLawClient._parse(read_gz("olta_search_empty.html.gz"))
-    assert result == {}, f"빈 검색 픽스처에서 카테고리가 나옴: {list(result)}"
+    data = OltaTaxLawClient._parse_list(read_gz("olta_list_tribunal.html.gz"), "tax_tribunal")
+    assert data and data["total_count"] > 10 and len(data["items"]) == 10, data and data["total_count"]
+    item = data["items"][0]
+    assert re.match(r"^조심\s?\d{4}지\d+", item["doc_no"]), item
+    assert re.match(r"^\d{8}$", item["date"]) and item["doc_id"].isdigit() and item["tax_type"], item
+    court = OltaTaxLawClient._parse_list(read_gz("olta_list_court.html.gz"), "court")
+    it = court["items"][0]
+    assert re.match(r"^\d+_\d+$", it["doc_id"]), f"법원판례 doc_id는 번호 2개: {it}"
+    assert "법원" in it["doc_no"] and it["date"], it
+
+
+def test_olta_parse_local_gov_list():
+    """세목별검색의 자치단체 질의회신 — 메타 줄 구조가 달라(part 2개) 별도 파서."""
+    from olta_tax_ruling_search import OltaTaxLawClient
+    data = OltaTaxLawClient._parse_list(read_gz("olta_list_local.html.gz"), "local_gov_ruling")
+    assert data["name_kr"] == "자치단체 질의회신" and data["total_count"] > 0 and data["items"]
+    it = data["items"][0]
+    assert it["doc_no"] and "(" not in it["doc_no"] and re.match(r"^\d{8}$", it["date"]), it
+    assert it["doc_id"].isdigit() and it["title"], it
+
+
+def test_olta_parse_empty_list_is_zero_not_none():
+    """0건 화면은 total 0·items [] (구조는 해석됨) — None(파서 파손)과 구분돼야 카나리 판별이 맞다."""
+    from olta_tax_ruling_search import OltaTaxLawClient
+    data = OltaTaxLawClient._parse_list(read_gz("olta_list_empty.html.gz"), "tax_tribunal")
+    assert data == {"name_kr": "조세심판원 결정례", "total_count": 0, "items": []}, data
+    assert OltaTaxLawClient._parse_list("<html><body>점검 중</body></html>", "tax_tribunal") is None
+
+
+def test_olta_detail_text_trims_toolbar_and_empty_court_frames():
+    from olta_tax_ruling_search import OltaTaxLawClient
+    html = ("<body><a>다운로드</a><a>가</a><p>자료보안을 위해 비실명자료로만 인쇄되며</p><a>닫기</a>"
+            "<p>본문정보</p><p>심- ()</p><p>판결요지</p><p>주문 /</p><p>이유</p>"
+            "<h3>3심-대법원 2026두1(2026.10.08)</h3><p>판결요지</p><p>상고를 기각한다.</p></body>")
+    text = OltaTaxLawClient._detail_text(html)
+    assert text.startswith("3심-대법원 2026두1") and "닫기" not in text and "심- ()" not in text, text
 
 
 # ---------------------------------------------------------------------------
@@ -532,7 +562,7 @@ def test_olta_exclude_reports_count_without_second_search():
     client = OltaTaxLawClient()
     calls = []
 
-    def _fake_uncached(keyword):
+    def _fake_uncached(keyword, categories=None, sort="relevance"):
         calls.append(keyword)
         return {
             "tax_tribunal": {"total_count": 3, "items": [
@@ -560,7 +590,7 @@ def test_olta_search_without_exclude_has_no_count_key():
     from olta_tax_ruling_search import OltaTaxLawClient
 
     client = OltaTaxLawClient()
-    client._search_uncached = lambda kw: {
+    client._search_uncached = lambda kw, cats=None, sort="relevance": {
         "tax_tribunal": {"total_count": 1, "items": [{"doc_no": "조심2026지0284"}]},
     }
     result = client.search(keyword="취득세", view_count=20)

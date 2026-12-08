@@ -20,6 +20,7 @@ from typing import Optional
 import requests
 
 from server import mcp  # 기존 FastMCP 인스턴스 + 도구 그대로 재사용
+import server_more  # noqa: F401,E402 — v5.15 추가 도구(고시·훈령·납보위·감사원·운영예규·부처 해석) 등록
 from law_go_kr import (LawGoKrClient, LawGoKrError, LawGoKrAuthError, LawGoKrNotFound,
                        LawGoKrUpstreamError, _today_kst, install_oc_log_mask, mask_oc)
 
@@ -682,7 +683,7 @@ if __name__ == "__main__":
 
     log_path = configure_logging()
     install_unknown_tool_hint()
-    logger.info("nts-tax-mcp 확장판 기동 — 기존 9개 + 법제처 12개 + 보관소 1개 도구 (mcp %s, 로그: %s)",
+    logger.info("nts-tax-mcp 확장판 기동 — 기존 9개 + 법제처 12개 + 보관소 1개 + 추가 수집원 6개 도구 (mcp %s, 로그: %s)",
                 sdk_version(), log_path)
     start_enforcement_refresh()
 
